@@ -270,7 +270,7 @@ object SettingsRegistry {
 
     // ------------------------------------------------------------------------------------------------ testing
 
-    @JvmField val TEST_URL = string("test_url", "https://www.gstatic.com/generate_204") { it.isNotBlank() }
+@JvmField val TEST_URL = string("test_url", "https://www.gstatic.com/generate_204") { it.isNotBlank() }
     @JvmField val URL_TEST_TIMEOUT_MS = int("url_test_timeout_ms", 3000) { it > 0 }
     @JvmField val TEST_CONCURRENT = int("test_concurrent", 10) { it > 0 }
     @JvmField val DIRECT_TEST_URL = string("direct_test_url", "")
@@ -366,6 +366,8 @@ object SettingsRegistry {
     /** Empty = 500ms. */
     @JvmField val WARP_API_TLS_FRAGMENT_FALLBACK_DELAY =
         string("warp_api_tls_fragment_fallback_delay", "", SettingValidators::isDurationOrEmpty)
+    /** Find WARP endpoint: the node filter's text, e.g. "!DME" (NodeFilter.parse). */
+    @JvmField val WARP_FINDER_NODE_FILTER = string("warp_finder_node_filter", "")
 
     // ------------------------------------------------------------------------------------------------ core
 
