@@ -32,13 +32,17 @@ data class ResolverSource(
 
 enum class ResolverFlavor {
     Dnstt,
+
+    /** Dnstt resolvers for both VayDNS modes, under a lower limit. */
+    VayDns,
     MasterDns,
 
     /** Lines become xdns mask addresses: no scheme means udp://, no udp or tcp port means 53. */
     Xdns,
 }
 
-class ResolverBuild(@JvmField val resolvers: JsonArray, @JvmField val error: String)
+/** [skipped]: the addresses past [ResolverSources.limit], left out by the build or, for MasterDns, by the core. */
+class ResolverBuild(@JvmField val resolvers: JsonArray, @JvmField val error: String, @JvmField val skipped: Long = 0)
 
 /** DnsttResolverObjectLine's results: [line] is "" when the object is unusable, [why] explains it (or a dropped part). */
 class DnsttResolverLine(@JvmField val line: String, @JvmField val tcpFallback: Boolean, @JvmField val why: String)
@@ -50,8 +54,14 @@ object ResolverSources {
     private const val MASTERDNS_RANGE_HOSTS = 65536L
     private const val MAX_EXPANDED = 4096
 
+    // VayDNS runs up to 100 exchange workers per UDP resolver.
+    private const val MAX_VAYDNS = 256
+
     // Xray's xdns client opens a socket and a reader goroutine per resolver when it starts.
     private const val MAX_XDNS = 256
+
+    // The core's cap on domain and resolver pairs, each a connection of its balancer.
+    private const val MAX_MASTERDNS_PAIRS = 65536
     private const val MAX_LIST_ENTRIES = 65536
     private const val MAX_IMPORT_LINES = 4096
 
@@ -120,9 +130,11 @@ object ResolverSources {
 
     private fun failed(message: String) = Line().also { it.error = message }
 
+    private fun isDnstt(flavor: ResolverFlavor) = flavor == ResolverFlavor.Dnstt || flavor == ResolverFlavor.VayDns
+
     private fun shapeMessage(flavor: ResolverFlavor): String = vtr(
         when (flavor) {
-            ResolverFlavor.Dnstt -> R.string.validation_resolver_shape_dnstt
+            ResolverFlavor.Dnstt, ResolverFlavor.VayDns -> R.string.validation_resolver_shape_dnstt
             ResolverFlavor.MasterDns -> R.string.validation_resolver_shape_masterdns
             ResolverFlavor.Xdns -> R.string.validation_resolver_shape_xdns
         }
@@ -206,7 +218,7 @@ object ResolverSources {
         if (text.isEmpty() || text.startsWith('#')) return Line()
         if (text.equals("system", ignoreCase = true)) return Line().also { it.kind = Kind.System }
         if (text.contains("://")) {
-            return if (flavor == ResolverFlavor.Dnstt) parseUrl(text, flavor) else failed(shapeMessage(flavor))
+            return if (isDnstt(flavor)) parseUrl(text, flavor) else failed(shapeMessage(flavor))
         }
         Line().let { if (target(text, it)) return it }
         var hostPart = ""
@@ -258,6 +270,53 @@ object ResolverSources {
         val total = 1L shl hostBits
         if (!line.v6) return if (line.bits < 31) total - 2 else total
         return if (line.bits < 127) total - 1 else total
+    }
+
+    // A MasterDns line's addresses as the core walks them. IPv4 sits in the IPv4-mapped space, as the core unmaps it.
+    private class Span(val high: ULong, val first: ULong, val last: ULong)
+
+    private fun span(line: Line): Span? {
+        val hostBits = if (line.kind == Kind.Range) (if (line.v6) 128 else 32) - line.bits else 0
+        if (hostBits !in 0..16) return null
+        var high = 0uL
+        var low = 0uL
+        val v4: Boolean
+        if (line.v6) {
+            val bytes = Hosts.parseIpv6(line.host) ?: return null
+            for (i in 0 until 8) high = high shl 8 or (bytes[i].toULong() and 0xFFuL)
+            for (i in 8 until 16) low = low shl 8 or (bytes[i].toULong() and 0xFFuL)
+            v4 = high == 0uL && low shr 32 == 0xFFFFuL
+        } else {
+            low = 0xFFFFuL shl 32 or (Hosts.parseIpv4(line.host) ?: return null).toULong()
+            v4 = true
+        }
+        val hostMask = (1uL shl hostBits) - 1uL
+        var first = low and hostMask.inv()
+        var last = first or hostMask
+        if (hostBits > 1) {
+            first++
+            if (v4) last--
+        }
+        return Span(high, first, last)
+    }
+
+    // The core keeps the first resolvers by IP, whatever their port, so overlaps count once.
+    private fun distinct(spans: MutableList<Span>): Long {
+        spans.sortWith(compareBy<Span>({ it.high }, { it.first }))
+        var count = 0L
+        var i = 0
+        while (i < spans.size) {
+            val high = spans[i].high
+            val first = spans[i].first
+            var last = spans[i].last
+            i++
+            while (i < spans.size && spans[i].high == high && spans[i].first <= last) {
+                last = maxOf(last, spans[i].last)
+                i++
+            }
+            count += (last - first).toLong() + 1
+        }
+        return count
     }
 
     private fun rangeLimit(line: Line, limit: Long): String {
@@ -326,31 +385,55 @@ object ResolverSources {
 
     private fun key(obj: JsonObject): String = "${obj.string("type")}|${obj.string("server")}|${obj.int("server_port")}|${obj.string("path")}"
 
+    /** ResolverLimit: the most resolvers used, typed lines first, then the IP list; MasterDns shares its pair limit among the [domains]. */
+    @JvmStatic
+    @JvmOverloads
+    fun limit(flavor: ResolverFlavor, domains: Int = 1): Int = when (flavor) {
+        ResolverFlavor.Dnstt -> MAX_EXPANDED
+        ResolverFlavor.VayDns -> MAX_VAYDNS
+        ResolverFlavor.MasterDns -> maxOf(MAX_MASTERDNS_PAIRS / maxOf(domains, 1), 1)
+        ResolverFlavor.Xdns -> MAX_XDNS
+    }
+
     /**
      * BuildResolvers: the lines, then the IP list's entries. An empty source builds as system, except for Xdns, which
      * builds as empty. Blocking when the source names an IP list.
      */
     @JvmStatic
     @JvmOverloads
-    fun build(source: ResolverSource, flavor: ResolverFlavor, owner: String, ctx: BuildContext = BuildContext.DEFAULT): ResolverBuild {
+    fun build(
+        source: ResolverSource,
+        flavor: ResolverFlavor,
+        owner: String,
+        ctx: BuildContext = BuildContext.DEFAULT,
+        domains: Int = 1,
+    ): ResolverBuild {
         val resolvers = JsonArray()
         val seen = HashSet<String>()
-        val cap = when (flavor) {
-            ResolverFlavor.MasterDns -> 0
-            ResolverFlavor.Xdns -> MAX_XDNS
-            ResolverFlavor.Dnstt -> MAX_EXPANDED
-        }
+        val masterDns = flavor == ResolverFlavor.MasterDns
+        // MasterDns gets its ranges whole and the core keeps the first resolvers, so its build only counts them.
+        val cap = if (masterDns) 0 else limit(flavor)
+        val dnstt = isDnstt(flavor)
+        var pastLimit = 0L
+        val masterDnsSpans = ArrayList<Span>()
+        fun full() = cap > 0 && resolvers.size >= cap
         fun add(value: Any, key: String): Boolean {
             if (key in seen) return true
-            if (cap > 0 && resolvers.size >= cap) return false
+            if (full()) {
+                pastLimit++
+                return false
+            }
             seen.add(key)
             resolvers.add(value)
             return true
         }
 
-        fun masterDnsText(line: Line): String {
+        fun addMasterDns(line: Line) {
             val target = if (line.kind == Kind.Range) "${line.host}/${line.bits}" else line.host
-            return hostPort(target, line.v6, line.port)
+            val text = hostPort(target, line.v6, line.port)
+            if (text in seen) return
+            add(text, text)
+            span(line)?.let { masterDnsSpans.add(it) }
         }
 
         fun invalid(raw: String, error: String) = ResolverBuild(resolvers, "$owner: the resolver \"${raw.trim()}\" is invalid: $error")
@@ -362,7 +445,6 @@ object ResolverSources {
                 if (line.kind == Kind.Url) xdnsText(line).let { add(it, it) }
                 continue
             }
-            val dnstt = flavor == ResolverFlavor.Dnstt
             val line = parse(raw, flavor)
             val error = line.error.ifEmpty { rangeLimit(line, if (dnstt) DNSTT_RANGE_HOSTS else MASTERDNS_RANGE_HOSTS) }
             if (error.isNotEmpty()) return invalid(raw, error)
@@ -371,8 +453,11 @@ object ResolverSources {
                 Kind.System -> if (dnstt) add(jsonObjectOf("type" to "system"), "system") else add("system", "system")
                 Kind.Url -> urlObject(line, ctx.utlsFingerprint).let { add(it, key(it)) }
                 Kind.Host, Kind.Range -> when {
-                    !dnstt -> masterDnsText(line).let { add(it, it) }
+                    !dnstt -> addMasterDns(line)
                     line.kind == Kind.Host -> udpObject(line.host, line.port).let { add(it, key(it)) }
+                    full() -> {
+                        pastLimit += rangeHosts(line)
+                    }
                     else -> for (address in rangeAddresses(line)) udpObject(address, line.port).let { add(it, key(it)) }
                 }
             }
@@ -388,21 +473,27 @@ object ResolverSources {
                     continue
                 }
                 line.port = if (entry.port in 1..65535) entry.port else 0
-                if (flavor == ResolverFlavor.MasterDns) {
+                if (masterDns) {
                     if (rangeLimit(line, MASTERDNS_RANGE_HOSTS).isNotEmpty()) {
                         skipped++
                         continue
                     }
-                    masterDnsText(line).let { add(it, it) }
+                    addMasterDns(line)
                     continue
                 }
                 if (rangeLimit(line, DNSTT_RANGE_HOSTS).isNotEmpty()) {
                     skipped++
                     continue
                 }
+                if (line.kind == Kind.Range && full()) {
+                    val hosts = rangeHosts(line)
+                    pastLimit += hosts
+                    skipped += hosts.toInt()
+                    continue
+                }
                 val addresses = if (line.kind == Kind.Range) rangeAddresses(line) else listOf(line.host)
                 for (address in addresses) {
-                    val kept = if (flavor == ResolverFlavor.Dnstt) {
+                    val kept = if (dnstt) {
                         udpObject(address, line.port).let { add(it, key(it)) }
                     } else {
                         ("udp://" + hostPort(address, line.v6, if (line.port > 0) line.port else 53)).let { add(it, it) }
@@ -420,10 +511,11 @@ object ResolverSources {
             if (problem.isNotEmpty()) logOnce(source.ipListId, "$owner: $problem")
         }
 
+        if (masterDns) pastLimit = maxOf(distinct(masterDnsSpans) - limit(flavor, domains), 0L)
         if (resolvers.isEmpty() && flavor != ResolverFlavor.Xdns) {
-            if (flavor == ResolverFlavor.Dnstt) resolvers.add(jsonObjectOf("type" to "system")) else resolvers.add("system")
+            if (dnstt) resolvers.add(jsonObjectOf("type" to "system")) else resolvers.add("system")
         }
-        return ResolverBuild(resolvers, "")
+        return ResolverBuild(resolvers, "", pastLimit)
     }
 
     /** DnsttResolverObjectLine: one sing-box dnstt resolver object as a resolver line. */
@@ -463,7 +555,7 @@ object ResolverSources {
                 break
             }
             val message = when (flavor) {
-                ResolverFlavor.Dnstt -> ResolverChecks.dnsttLine(line)
+                ResolverFlavor.Dnstt, ResolverFlavor.VayDns -> ResolverChecks.dnsttLine(line)
                 ResolverFlavor.MasterDns -> ResolverChecks.masterDnsLine(line)
                 ResolverFlavor.Xdns -> ResolverChecks.xdnsLine(line)
             }
