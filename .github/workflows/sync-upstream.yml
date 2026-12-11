@@ -1,9 +1,9 @@
 name: Sync Upstream
 
+# 只在手动点击 "Run workflow" 时执行：同步上游 → 合并进 main。
+# 已取消每日定时同步，也不再自动升版本号、自动打 tag、自动发版。
+# 需要发版时单独手动运行 Release workflow。
 on:
-  schedule:
-    # 每天北京时间早 8 点自动同步一次
-    - cron: '0 0 * * *'
   workflow_dispatch:
 
 permissions:
@@ -35,7 +35,6 @@ jobs:
 
       - name: Merge and push
         if: steps.check.outputs.ahead != '0'
-        id: merge
         run: |
           set -euo pipefail
           if git merge upstream/main --no-edit --no-ff; then
@@ -60,52 +59,13 @@ jobs:
           git push origin main
           echo "✅ Synced, kept our VERSION_NAME/VERSION_CODE, adopted upstream core ref"
 
-      - name: Bump patch version
-        if: steps.check.outputs.ahead != '0'
-        id: bump
-        run: |
-          set -euo pipefail
-          OLD=$(sed -n 's/^VERSION_NAME=//p' nb4a.properties | tr -d '\r[:space:]')
-          CODE=$(sed -n 's/^VERSION_CODE=//p' nb4a.properties | tr -d '\r[:space:]')
-          MAJOR_MINOR=$(echo "$OLD" | cut -d. -f1,2)
-          PATCH=$(echo "$OLD" | cut -d. -f3)
-          NEW="${MAJOR_MINOR}.$((PATCH + 1))"
-          sed -i "s#^VERSION_NAME=.*#VERSION_NAME=${NEW}#" nb4a.properties
-          sed -i "s#^VERSION_CODE=.*#VERSION_CODE=$((CODE + 1))#" nb4a.properties
-          # 下载链接跟着新版本走
-          sed -i "s/${OLD}/${NEW}/g" README.md
-          git add nb4a.properties README.md
-          git commit -m "chore(release): bump to ${NEW} (auto sync)"
-          git push origin main
-          echo "version=$NEW" >> "$GITHUB_OUTPUT"
-          echo "✅ bumped ${OLD} -> ${NEW}"
-
-      - name: Auto tag for release
-        if: steps.check.outputs.ahead != '0'
-        id: tag
-        run: |
-          set -euo pipefail
-          VERSION_NAME=$(sed -n 's/^VERSION_NAME=//p' nb4a.properties | tr -d '\r[:space:]')
-          test -n "$VERSION_NAME"
-          TAG="v${VERSION_NAME}"
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
-            echo "Tag $TAG already exists, skip auto release"
-            echo "tagged=false" >> "$GITHUB_OUTPUT"
-          else
-            git tag -a "$TAG" -m "Auto release $TAG (synced from upstream)"
-            git push origin "$TAG"
-            echo "tagged=true" >> "$GITHUB_OUTPUT"
-            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-            echo "✅ Auto release $TAG triggered"
-          fi
-
       - name: Open issue on conflict
         if: failure() && steps.check.outputs.ahead != '0'
         uses: actions/github-script@v7
         with:
           script: |
             const title = `⚠️ 上游同步失败 ${new Date().toISOString().slice(0,10)}`;
-            const body = `自动同步上游 [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) 时失败（合并冲突或构建前检查未通过）。
+            const body = `手动同步上游 [ThroneForAndroid](https://github.com/throneproj/ThroneForAndroid) 时失败（合并冲突）。
 
             **手动处理步骤：**
             \`\`\`bash
