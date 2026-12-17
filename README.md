@@ -52,7 +52,7 @@ NekoBox（猫盒）是一只住在 Android 设备里的 GUI 代理猫，帮你�
 
 **协议（挑食？不存在的）：**
 
-SOCKS · HTTP(S) · Shadowsocks · Trojan · VMess · VLESS · TUIC · Hysteria / Hysteria2 · AnyTLS · Mieru · Snell · NaïveProxy · TrustTunnel · ShadowTLS · WireGuard · AmneziaWG · MASQUE · SSH · **DNSTT / VayDNS** · **MasterDNS** · **Xray VLESS（XHTTP / XDrive）** · OpenVPN / OpenConnect · 自定义出站（sing-box & Xray）· 链式出站
+SOCKS · HTTP(S) · Shadowsocks · Trojan · VMess · VLESS · TUIC · Hysteria / Hysteria2 · AnyTLS · Mieru · Snell · NaïveProxy · TrustTunnel · ShadowTLS · WireGuard · AmneziaWG · MASQUE · SSH · **DNSTT / VayDNS** · **MasterDNS** · **Xray VLESS（XHTTP / XDrive）** · OpenVPN / OpenConnect · IKEv2 · 自定义出站（sing-box & Xray）· 链式出站
 
 **订阅：** 分享链接、各类 sing-box JSON、v2rayN 链接格式，以及有限的 Shadowsocks / Clash 格式支持；
 还支持按国家 / 地区筛选节点（只导入出站节点，订阅里的分流规则会被礼貌地无视掉）。

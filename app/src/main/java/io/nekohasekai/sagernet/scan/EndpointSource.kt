@@ -15,6 +15,9 @@ import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
 import io.nekohasekai.sagernet.outbound.link.Hosts
 import io.nekohasekai.sagernet.outbound.types.Hysteria
+import io.nekohasekai.sagernet.outbound.types.IKEV2_AUTH_PSK
+import io.nekohasekai.sagernet.outbound.types.Ikev2
+import io.nekohasekai.sagernet.outbound.types.MasqueClient
 import io.nekohasekai.sagernet.outbound.types.Mieru
 import io.nekohasekai.sagernet.outbound.types.OpenConnect
 import io.nekohasekai.sagernet.outbound.types.OpenVpn
@@ -204,7 +207,12 @@ object EndpointSources {
             if (clone.hasTls()) clone.getTls().let { if (it.server_name.isEmpty()) it.server_name = original }
             if (clone.hasTransport()) {
                 val transport = clone.getTransport()
-                if (transport.host.isEmpty() && (transport.type == "ws" || transport.type == "httpupgrade" || transport.type == "http")) {
+                val tls = if (clone.hasTls()) clone.getTls() else null
+                val reality = tls != null && (tls.reality.enabled || tls.reality.public_key.isNotEmpty())
+                // Xray's host > SNI > address: Build sends a non-REALITY SNI as the ws Host, and the core's httpupgrade falls back to the SNI.
+                val sniHost = tls != null && tls.enabled && tls.server_name.isNotEmpty() &&
+                    (transport.type == "httpupgrade" || (transport.type == "ws" && !reality))
+                if (transport.host.isEmpty() && !sniHost && (transport.type == "ws" || transport.type == "httpupgrade" || transport.type == "http")) {
                     transport.host = original
                 }
             }
@@ -212,11 +220,23 @@ object EndpointSources {
                 val stream = clone.getXrayStream()
                 if (stream.security == "tls" && stream.tls.serverName.isEmpty()) stream.tls.serverName = original
                 if (stream.security == "reality" && stream.reality.serverName.isEmpty()) stream.reality.serverName = original
-                if (stream.network == "ws" && stream.ws.host.isEmpty()) stream.ws.host = original
-                if (stream.network == "httpupgrade" && stream.httpupgrade.host.isEmpty()) stream.httpupgrade.host = original
-                if (stream.network == "xhttp" && stream.xhttp.host.isEmpty()) stream.xhttp.host = original
+                // Xray's Host falls back to the SNI (for XHTTP the REALITY one too), set by now, before the address.
+                val xrayTls = stream.security == "tls"
+                if (!xrayTls && stream.network == "ws" && stream.ws.host.isEmpty()) stream.ws.host = original
+                if (!xrayTls && stream.network == "httpupgrade" && stream.httpupgrade.host.isEmpty()) stream.httpupgrade.host = original
+                if (!xrayTls && stream.security != "reality" && stream.network == "xhttp" && stream.xhttp.host.isEmpty()) {
+                    stream.xhttp.host = original
+                }
             }
             if (clone is OpenConnect && clone.tls.server_name.isEmpty()) clone.tls.server_name = original
+            // Without a remote ID the core checks the server certificate against the address it dials; a PSK has no certificate.
+            if (clone is Ikev2 && clone.remote_id.isEmpty() && clone.auth != IKEV2_AUTH_PSK) clone.remote_id = original
+            // The core sends the dialed address as :authority unless a Host header names another.
+            if (clone is MasqueClient && clone.headers.filterIndexed { i, _ -> i % 2 == 0 }.none { it.equals("host", ignoreCase = true) }) {
+                val originalPort = base.serverPort
+                clone.headers.add("Host")
+                clone.headers.add(if (originalPort > 0 && originalPort != 443) "$original:$originalPort" else original)
+            }
         }
 
         if (port > 0) {
@@ -225,7 +245,10 @@ object EndpointSources {
                 clone.hop_interval = ""
                 clone.hop_interval_max = ""
             }
-            if (clone is Mieru) clone.server_ports = ""
+            if (clone is Mieru) {
+                clone.server_ports = ""
+                clone.port_bindings = ""
+            }
         }
 
         clone.setAddress(unwrap(address.trim()))
