@@ -481,7 +481,7 @@ object SettingsRegistry {
     @JvmField val PROXY_APPS = bool("proxyApps", false, Phone)
     @JvmField val BYPASS_MODE = bool("bypassMode", true, Phone)
     @JvmField val INDIVIDUAL = string("individual", "", Phone)
-    @JvmField val BLOCK_EXCLUDED_APPS = bool("blockExcludedApps", true, Phone)
+    @JvmField val BLOCK_EXCLUDED_APPS = bool("blockExcludedApps", false, Phone)
     /** The VPN hands the mixed inbound to apps as the system HTTP proxy (only without inbound_auth). */
     @JvmField val APPEND_HTTP_PROXY = bool("appendHttpProxy", false, Phone, reload = true)
     @JvmField val HTTP_PROXY_BYPASS = string("httpProxyBypass", "", Phone, reload = true)
