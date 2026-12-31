@@ -677,12 +677,14 @@ class ConfigGenerator @JvmOverloads constructor(
         val packages = perAppList()
         if (!settings.blockExcludedApps || packages.isEmpty() || !settings.vpnMode || settings.tproxyRoot) return null
         val parts = JsonArray.of(jsonObjectOf("inbound" to Tags.TUN_IN, "network" to JsonArray.of("tcp", "udp")))
-        val anyApp = JsonArray.of(".*")
+        // Only apps the platform can name are judged. A clause that negates "package known" rejects every connection
+        // of an app whose package name is not listed to us (package visibility off, the MIUI/HyperOS app-list
+        // permission, a work-profile uid), and that takes the whole tunnel down instead of leaking: 2.2.4 shipped it
+        // with BLOCK_EXCLUDED_APPS on, so apps whose packages were hidden went from proxied to rejected.
         when {
-            settings.excludedAppsUnidentified -> parts.add(jsonObjectOf("package_name_regex" to anyApp, "invert" to true))
             settings.perAppBypass -> parts.add(jsonObjectOf("package_name" to JsonValues.stringArray(packages)))
             else -> {
-                parts.add(jsonObjectOf("package_name_regex" to anyApp))
+                parts.add(jsonObjectOf("package_name_regex" to JsonArray.of(".*")))
                 val inside = packages + BuildConfig.APPLICATION_ID
                 parts.add(jsonObjectOf("package_name" to JsonValues.stringArray(inside), "invert" to true))
             }
