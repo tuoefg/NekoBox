@@ -26,7 +26,6 @@ import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.core.widget.ImageViewCompat
-import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -37,20 +36,15 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.shape.CornerFamily
 import io.nekohasekai.sagernet.R
-import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.test.TestSpec
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.GroupSort
 import io.nekohasekai.sagernet.database.GroupSortAction
 import io.nekohasekai.sagernet.database.GroupSortMethod
-import io.nekohasekai.sagernet.database.ProfileManager
-import io.nekohasekai.sagernet.database.ProxyEntity
-import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.TestBy
-import io.nekohasekai.sagernet.ui.profiles.GroupFields
-import io.nekohasekai.sagernet.ktx.confirmAction
-import io.nekohasekai.sagernet.ktx.nameList
+import io.nekohasekai.sagernet.ui.ConfigurationFragment
+import io.nekohasekai.sagernet.ui.profiles.GroupActions
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ktx.snackbar
@@ -74,12 +68,12 @@ import kotlin.math.roundToInt
  * expanded, its body takes the height the header leaves, and it slides in from the end.
  */
 class TestPanelController(
-    private val fragment: Fragment,
+    private val fragment: ConfigurationFragment,
     private val container: ViewGroup,
     private val side: Boolean = false,
 ) {
 
-    /** Selects a profile like a tap in the list; by default the panel selects it and reloads a running service. */
+    /** Selects a profile like a tap in the list. */
     var onSelectProfile: ((profileId: Long) -> Unit)? = null
 
     /** Brings a profile the panel just selected into view in the list, like the desktop summary's fastest link. */
@@ -132,6 +126,8 @@ class TestPanelController(
     private val stopOtherAction: Chip = root.findViewById(R.id.test_panel_action_stop_other)
     private val body: TestPanelScrollView = root.findViewById(R.id.test_panel_body)
     private val okCount: TextView = root.findViewById(R.id.test_panel_ok_count)
+    private val stalledBox: View = root.findViewById(R.id.test_panel_stalled)
+    private val stalledCount: TextView = root.findViewById(R.id.test_panel_stalled_count)
     private val failedCount: TextView = root.findViewById(R.id.test_panel_failed_count)
     private val pendingCount: TextView = root.findViewById(R.id.test_panel_pending_count)
     private val pendingLabel: TextView = root.findViewById(R.id.test_panel_pending_label)
@@ -190,8 +186,8 @@ class TestPanelController(
     // DataViewGenerator::testBar: a URL test splits the passed share by the profile list's latency bands, then the VPN
     // profiles that only connect; failed and skipped (aborted) follow in every kind.
     private val urlBarColors = intArrayOf(
-        latencyGraphic.success, latencyGraphic.warning, latencyGraphic.danger, latencyGraphic.info,
-        latencyGraphic.muted, skippedColor,
+        latencyGraphic.success, latencyGraphic.warning, latencyGraphic.danger, latencyGraphic.danger,
+        latencyGraphic.info, latencyGraphic.muted, skippedColor,
     )
     private val verdictBarColors = intArrayOf(latencyGraphic.success, latencyGraphic.muted, skippedColor)
 
@@ -318,6 +314,7 @@ class TestPanelController(
         chart.gridColor = trackColor
         chart.labelColor = textSecondary
         okCount.setTextColor(latencyText.success)
+        stalledCount.setTextColor(latencyText.danger)
         failedCount.setTextColor(FAILED_COLOR)
         latencyTitle.setTextColor(accent)
         countryTitle.setTextColor(accent)
@@ -359,7 +356,10 @@ class TestPanelController(
         closeButton.setOnClickListener { TestSessionClient.dismiss() }
         connectAction.setOnClickListener { rendered?.let(::connectFastest) }
         sortAction.setOnClickListener { rendered?.let(::sort) }
-        removeAction.setOnClickListener { rendered?.let(::removeUnavailable) }
+        removeAction.setOnClickListener {
+            rendered?.failedIds()?.let { ids -> GroupActions.removeUnavailable(fragment) { ids } }
+            TestSessionClient.pruneFailed()
+        }
         stopOtherAction.setOnClickListener {
             TestSessionClient.stopBackgroundSession()
             TestSessionClient.dismiss()
@@ -542,7 +542,7 @@ class TestPanelController(
             if (bands == null) {
                 intArrayOf(s.ok, s.failed, s.aborted)
             } else {
-                intArrayOf(bands[0], bands[1], bands[2], s.histogram.connectOnly, s.failed, s.aborted)
+                intArrayOf(bands[0], bands[1], bands[2], s.stalled, s.histogram.connectOnly, s.failed, s.aborted)
             },
             if (bands == null) verdictBarColors else urlBarColors,
             if (s.running) s.testing else 0, s.total, s.running && s.total == 0, s.testingProgress,
@@ -552,10 +552,19 @@ class TestPanelController(
         // the desktop bar's band tooltip
         ViewCompat.setStateDescription(
             progress,
-            if (bands == null || s.done == 0) null else context.getString(
-                R.string.test_panel_histogram_description, bands[0], bands[1], bands[2], s.failed
-            ),
+            if (bands == null || s.done == 0) null else histogramDescription(s.histogram),
         )
+    }
+
+    private fun histogramDescription(data: LatencyHistogram): String {
+        val bands = data.bandCounts()
+        return if (data.stalled > 0) {
+            context.getString(
+                R.string.test_panel_histogram_description_stalls, bands[0], bands[1], bands[2], data.stalled, data.failed
+            )
+        } else {
+            context.getString(R.string.test_panel_histogram_description, bands[0], bands[1], bands[2], data.failed)
+        }
     }
 
     private fun renderActions(s: TestUiState) {
@@ -570,9 +579,9 @@ class TestPanelController(
                 )
             )
         }
-        // IP and service results neither sort the group nor make a profile unavailable
-        val latencyKind = s.kind == TestSpec.KIND_URL || s.kind == TestSpec.KIND_SPEED
-        sortAction.isVisible = canAct && s.groupId > 0 && s.ok > 0 && latencyKind
+        // IP and service results do not sort the group, and only a URL test makes a profile unavailable
+        sortAction.isVisible = canAct && s.groupId > 0 && s.ok > 0 &&
+            (s.kind == TestSpec.KIND_URL || s.kind == TestSpec.KIND_SPEED)
         if (sortAction.isVisible) {
             sortAction.setTextIfChanged(
                 context.getString(
@@ -581,7 +590,7 @@ class TestPanelController(
                 )
             )
         }
-        val removable = if (canAct && latencyKind) removableIds(s).size else 0
+        val removable = if (canAct && s.kind == TestSpec.KIND_URL) s.failedIds().count { it != runningId } else 0
         removeAction.isVisible = removable > 0
         if (removable > 0) removeAction.setTextIfChanged(context.getString(R.string.test_panel_action_remove, removable))
         stopOtherAction.isVisible = s.finished && s.failure == TestFailure.BUSY
@@ -589,10 +598,10 @@ class TestPanelController(
             stopOtherAction.isVisible
     }
 
-    private fun removableIds(s: TestUiState): List<Long> = s.failedIds().filter { it != runningId }
-
     private fun renderBody(s: TestUiState) {
         okCount.setTextIfChanged(s.ok.toString())
+        stalledBox.isVisible = s.stalled > 0
+        stalledCount.setTextIfChanged(s.stalled.toString())
         failedCount.setTextIfChanged(s.failed.toString())
         pendingCount.setTextIfChanged(s.pending.toString())
         pendingLabel.setTextIfChanged(
@@ -625,19 +634,18 @@ class TestPanelController(
             val start = text.length
             text.append('●')
             text.setSpan(ForegroundColorSpan(color), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.append(' ').append(label).append(' ').append(count.toString())
+            text.append('\u00A0').append(label).append('\u00A0').append(count.toString())
         }
         item(latencyGraphic.success, context.getString(R.string.test_panel_band_fast), bands[0])
         item(latencyGraphic.warning, context.getString(R.string.test_panel_band_medium), bands[1])
         item(latencyGraphic.danger, context.getString(R.string.test_panel_band_slow), bands[2])
+        if (data.stalled > 0) item(latencyGraphic.danger, context.getString(R.string.test_stalls), data.stalled)
         item(latencyGraphic.muted, context.getString(R.string.test_panel_failed), data.failed)
         if (data.connectOnly > 0) {
             item(latencyGraphic.info, context.getString(R.string.test_panel_band_connect_only), data.connectOnly)
         }
         legend.text = text
-        histogram.contentDescription = context.getString(
-            R.string.test_panel_histogram_description, bands[0], bands[1], bands[2], data.failed
-        )
+        histogram.contentDescription = histogramDescription(data)
     }
 
     private fun renderCountries(s: TestUiState) {
@@ -772,7 +780,12 @@ class TestPanelController(
 
     private fun progressText(s: TestUiState): String {
         val elapsed = System.currentTimeMillis() - s.startedAt
-        val text = StringBuilder(context.getString(R.string.test_panel_progress, s.done, s.total))
+        // Everything is timed, but the core still loads data from what passed last.
+        val checkingStalls = s.kind == TestSpec.KIND_URL && s.done > 0 && s.pending == 0 && DataStore.urlTestCheckStall
+        val text = StringBuilder(
+            if (checkingStalls) context.getString(R.string.test_panel_checking_stalls)
+            else context.getString(R.string.test_panel_progress, s.done, s.total)
+        )
         text.append(SEP).append(TestFormat.clock(elapsed))
         if (s.stopping) {
             text.append(SEP).append(context.getString(R.string.test_panel_stopping))
@@ -786,7 +799,7 @@ class TestPanelController(
     private fun summaryText(s: TestUiState): String {
         if (s.testCurrent) return currentSummary(s)
         val elapsed = TestFormat.duration(context, s.finishedAt - s.startedAt)
-        val tested = s.ok + s.failed
+        val tested = s.ok + s.failed + s.stalled
         val head = if (s.cancelled) {
             context.getString(R.string.test_panel_summary_stopped, tested, s.total, elapsed)
         } else {
@@ -812,26 +825,16 @@ class TestPanelController(
     }
 
     private fun currentSummary(s: TestUiState): String {
-        val row = s.rows.values.firstOrNull {
-            it.ok || it.failed || s.kind == TestSpec.KIND_URL && it.latency == ProxyEntity.LATENCY_INCONCLUSIVE
-        } ?: return context.getString(R.string.test_panel_stage_cancelled)
+        val row = s.rows.values.firstOrNull { it.ok || it.failed }
+            ?: return context.getString(R.string.test_panel_stage_cancelled)
         if (row.failed) return context.getString(R.string.test_panel_current_unavailable, row.error)
-        return when {
-            s.kind == TestSpec.KIND_IP -> listOf(TestFormat.flag(row.country), row.ip).filter { it.isNotEmpty() }
-                .joinToString(" ")
-
-            s.kind == TestSpec.KIND_SPEED -> speedText(
-                GroupSort.bitrateToBps(row.dlSpeed).coerceAtLeast(0.0),
-                GroupSort.bitrateToBps(row.ulSpeed).coerceAtLeast(0.0),
-                s.speedMode,
-                "  ",
-            )
-
-            s.kind == TestSpec.KIND_SERVICE -> context.getString(R.string.service_check_summary_results)
-            row.latency > 0 -> TestFormat.latency(context, row.latency)
-            row.latency == ProxyEntity.LATENCY_INCONCLUSIVE -> context.getString(R.string.test_unknown)
-            else -> context.getString(R.string.test_panel_band_connect_only)
-        }
+        if (s.kind == TestSpec.KIND_SERVICE) return context.getString(R.string.service_check_summary_results)
+        return speedText(
+            GroupSort.bitrateToBps(row.dlSpeed).coerceAtLeast(0.0),
+            GroupSort.bitrateToBps(row.ulSpeed).coerceAtLeast(0.0),
+            s.speedMode,
+            "  ",
+        )
     }
 
     private fun bestText(s: TestUiState, best: RankedResult): String = when {
@@ -866,19 +869,7 @@ class TestPanelController(
     // ------------------------------------------------------------------------------------------------ actions
 
     private fun select(profileId: Long, name: String) {
-        val custom = onSelectProfile
-        if (custom != null) {
-            custom(profileId)
-        } else {
-            runOnDefaultDispatcher {
-                val last = DataStore.selectedProxy
-                if (last == profileId) return@runOnDefaultDispatcher
-                DataStore.selectedProxy = profileId
-                ProfileManager.postUpdate(last, noTraffic = true)
-                ProfileManager.postUpdate(profileId, noTraffic = true)
-                if (DataStore.serviceState.canStop) SagerNet.reloadService()
-            }
-        }
+        onSelectProfile?.invoke(profileId)
         onShowProfile?.invoke(profileId)
         if (fragment.isAdded) fragment.snackbar(context.getString(R.string.test_panel_selected, name)).show()
     }
@@ -897,7 +888,7 @@ class TestPanelController(
         runOnDefaultDispatcher {
             val sorted = if (bySpeed) {
                 // Kept like the latency sort, so the next stored result re-sorts instead of undoing the order.
-                GroupFields.update(groupId) { it.testSortBy = (if (upload) TestBy.UL_SPEED else TestBy.DL_SPEED).value }
+                GroupRepo.edit(groupId) { it.testSortBy = (if (upload) TestBy.UL_SPEED else TestBy.DL_SPEED).value }
                 GroupSort.sortProfiles(groupId, GroupSortAction(GroupSortMethod.BY_TEST_RESULT, descending = true))
             } else {
                 GroupSort.sortProfiles(groupId, GroupSortAction(GroupSortMethod.BY_LATENCY))
@@ -907,58 +898,6 @@ class TestPanelController(
                     fragment.snackbar(if (sorted) R.string.test_panel_sorted else R.string.test_panel_sort_busy).show()
                     if (sorted && fastest != null) onSorted?.invoke(groupId, fastest)
                 }
-            }
-        }
-    }
-
-    private fun removeUnavailable(s: TestUiState) {
-        val candidates = removableIds(s)
-        if (candidates.isEmpty()) return
-        runOnDefaultDispatcher {
-            // auto_clear_unavailable may already have deleted them in :bg.
-            val existingSet = candidates.chunked(ProfileManager.CHUNK)
-                .flatMapTo(HashSet()) { SagerDatabase.proxyDao.existingIds(it) }
-            val existingIds = candidates.filter { it in existingSet }
-            val gone = candidates.filter { it !in existingSet }
-            if (gone.isNotEmpty()) TestSessionClient.markRemoved(gone)
-            if (existingIds.isEmpty()) return@runOnDefaultDispatcher
-            // Only the names the confirmation lists are loaded.
-            val shown = existingIds.take(10)
-            val rows = ProfileManager.getProfiles(shown).associateBy { it.id }
-            val names = shown.mapNotNull { rows[it]?.displayName() }
-            val skipConfirmation = DataStore.skipDeleteConfirmation
-            val warning = if (skipConfirmation) "" else GroupRepo.hopWarning(existingIds)
-            onMainDispatcher {
-                if (!fragment.isAdded) return@onMainDispatcher
-                if (skipConfirmation) {
-                    deleteProfiles(existingIds)
-                } else {
-                    context.confirmAction(
-                        context.resources.getQuantityString(
-                            R.plurals.confirm_remove_unavailable, existingIds.size, existingIds.size
-                        ),
-                        context.nameList(names, total = existingIds.size) + warning,
-                        R.string.delete,
-                    ) { deleteProfiles(existingIds) }
-                }
-            }
-        }
-    }
-
-    private fun deleteProfiles(ids: List<Long>) {
-        runOnDefaultDispatcher {
-            val running = ProfileManager.runningProfileId()
-            val outcome = ProfileManager.batchDeleteProfiles(ids, stopRunning = false)
-            TestSessionClient.markRemoved(outcome.deleted)
-            val keptRunning = running > 0 && running in outcome.kept
-            onMainDispatcher {
-                if (!fragment.isAdded) return@onMainDispatcher
-                val text = if (keptRunning) {
-                    context.getString(R.string.test_panel_removed_kept, outcome.deleted.size)
-                } else {
-                    context.getString(R.string.test_panel_removed, outcome.deleted.size)
-                }
-                fragment.snackbar(text).show()
             }
         }
     }

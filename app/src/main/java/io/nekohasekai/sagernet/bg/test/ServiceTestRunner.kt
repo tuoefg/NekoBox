@@ -10,6 +10,7 @@ import io.nekohasekai.sagernet.database.SettingsRegistry
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.readableMessage
+import io.nekohasekai.sagernet.outbound.config.ServiceReach
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
@@ -77,7 +78,7 @@ internal class ServiceTestRunner(
             // Sessions never overlap, so only the stats bar's test can report this tag meanwhile.
             TestTags.holding(listOf(TestTags.CURRENT)) {
                 session.awaitCore { done ->
-                    running.instance.startServiceTest(request, Handler({ profileId }, categories, result::set, done))
+                    running.instance.startServiceTest(request, Handler(session::cancelled, { profileId }, categories, result::set, done))
                 }
             }
         } catch (e: CancellationException) {
@@ -136,9 +137,9 @@ internal class ServiceTestRunner(
         for (id in enabled) addServiceCheck(id)
     }
 
-    override fun start(probe: TestProbe, batch: List<ProxyEntity>, emit: (ProbeResult) -> Unit, done: () -> Unit) {
+    override fun start(probe: TestProbe, emit: (ProbeResult) -> Unit, done: () -> Unit) {
         val request = filled(probe.request())
-        val handler = Handler(probe::profileOf, definitions.catalog.categories, emit, done)
+        val handler = Handler(session::cancelled, probe::profileOf, definitions.catalog.categories, emit, done)
         Mobile.startServiceTest(CoreRuntime.platform, request, handler)
     }
 
@@ -149,6 +150,7 @@ internal class ServiceTestRunner(
 
     /** Each result as the stored document; an aborted check says nothing about the profile, so its previous one stays. */
     private class Handler(
+        private val stopped: () -> Boolean,
         private val profileOf: (String?) -> Long?,
         private val categories: List<ServiceCatalog.Category>,
         private val emit: (ProbeResult) -> Unit,
@@ -157,7 +159,7 @@ internal class ServiceTestRunner(
 
         override fun onResult(tag: String?, resultJSON: String?, err: String?) = guarded {
             val id = profileOf(tag) ?: return@guarded
-            val error = err.orEmpty()
+            val error = testError(err, stopped())
             val document = if (ProxyEntity.isTestAborted(error)) {
                 ""
             } else {
@@ -184,18 +186,8 @@ internal class ServiceTestRunner(
          */
         fun reaches(document: String, ids: Collection<String>, since: Long): Boolean {
             val root = JsonInput.parseObjectOrNull(document) ?: return false
-            if (root.integer("at") < since || root.string("error").isNotEmpty()) return false
-            val reached = HashSet<String>()
-            for (value in root.array("checks")) {
-                val check = value as? JsonObject ?: continue
-                val status = check.string("status")
-                if (status == STATUS_AVAILABLE || status == STATUS_PARTIAL) reached.add(check.string("id"))
-            }
-            return ids.all { it in reached }
+            return root.integer("at") >= since && ServiceReach.of(root, ids) == ServiceReach.Reached
         }
-
-        private const val STATUS_AVAILABLE = "available"
-        private const val STATUS_PARTIAL = "partial"
 
         /**
          * ServiceChecks::ResultJson (ServiceChecks.cpp): the core's {checks, ip_info} under the desktop's column

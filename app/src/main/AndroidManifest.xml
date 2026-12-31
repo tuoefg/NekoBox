@@ -236,6 +236,8 @@
                 <data android:scheme="mieru" />
                 <data android:scheme="mierus" />
                 <data android:scheme="snell" />
+                <data android:scheme="sudoku" />
+                <data android:scheme="tsudoku" />
                 <data android:scheme="wireguard" />
                 <data android:scheme="wg" />
                 <data android:scheme="awg" />
@@ -247,6 +249,7 @@
                 <data android:scheme="hysteria2+realm+http" />
                 <data android:scheme="hy2+realm+http" />
                 <data android:scheme="tt" />
+                <data android:scheme="ts" />
                 <data android:scheme="dnst" />
                 <data android:scheme="slipnet" />
                 <data android:scheme="masterdns" />
@@ -306,6 +309,9 @@
             android:name="io.nekohasekai.sagernet.ui.profile.SnellSettingsActivity"
             android:configChanges="uiMode" />
         <activity
+            android:name="io.nekohasekai.sagernet.ui.profile.SudokuSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
             android:name="io.nekohasekai.sagernet.ui.profile.AnyTLSSettingsActivity"
             android:configChanges="uiMode" />
         <activity
@@ -337,6 +343,15 @@
             android:configChanges="uiMode" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.profile.Ikev2SettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.ui.profile.SstpSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.ui.profile.TailscaleSettingsActivity"
+            android:configChanges="uiMode" />
+        <activity
+            android:name="io.nekohasekai.sagernet.ui.profile.NetBirdSettingsActivity"
             android:configChanges="uiMode" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.profile.ChainSettingsActivity"
@@ -426,8 +441,7 @@
             android:configChanges="uiMode"
             android:excludeFromRecents="true"
             android:label="@string/proxied_apps"
-            android:launchMode="singleTask"
-            android:parentActivityName=".ui.MainActivity" />
+            android:launchMode="singleTask" />
         <activity
             android:name="io.nekohasekai.sagernet.ui.ScannerActivity"
             android:configChanges="uiMode"
@@ -469,9 +483,12 @@
         <service
             android:name="io.nekohasekai.sagernet.bg.ProxyService"
             android:exported="false"
-            android:foregroundServiceType="systemExempted"
-            android:process=":bg"
-            tools:ignore="ForegroundServicePermission" />
+            android:foregroundServiceType="specialUse"
+            android:process=":bg">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="proxy" />
+        </service>
 
         <service
             android:name="io.nekohasekai.sagernet.bg.VpnService"
@@ -486,6 +503,22 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name="io.nekohasekai.sagernet.bg.RootTunService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":bg">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="proxy" />
+        </service>
+
+        <!-- The root helper's calls for the other processes: only :bg binds the libsu root service. -->
+        <service
+            android:name="io.nekohasekai.sagernet.bg.root.RootBridgeService"
+            android:exported="false"
+            android:process=":bg" />
 
         <service
             android:name="io.nekohasekai.sagernet.bg.CoreService"
@@ -588,7 +621,7 @@
             android:name="androidx.room.MultiInstanceInvalidationService"
             android:process=":bg" />
 
-        <!-- Hosts RemoteCoroutineWorker (e.g. SubscriptionUpdater.UpdateTask) in the :bg process,
+        <!-- Hosts RemoteCoroutineWorker (see PeriodicJobs) in the :bg process,
              where DataStore.serviceState is maintained by BaseService -->
         <service
             android:name="androidx.work.multiprocess.RemoteWorkerService"

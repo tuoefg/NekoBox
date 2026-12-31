@@ -52,8 +52,9 @@ class RouteTesterActivity : ThemedActivity() {
         private const val PROTOCOL_AUTO = "auto"
         private const val PROTOCOL_NONE = "none"
         private val SNIFFERS = listOf(
-            "tls" to "TLS", "http" to "HTTP", "quic" to "QUIC", "dns" to "DNS", "stun" to "STUN",
-            "bittorrent" to "BitTorrent", "dtls" to "DTLS", "ssh" to "SSH", "rdp" to "RDP", "ntp" to "NTP",
+            "tls" to "TLS", "http" to "HTTP", "quic" to "QUIC", "dns" to "DNS", "stun" to "STUN", "wireguard" to "WireGuard",
+            "tailscale-disco" to "Tailscale Disco", "bittorrent" to "BitTorrent", "dtls" to "DTLS", "ssh" to "SSH", "rdp" to "RDP",
+            "ntp" to "NTP",
         )
     }
 
@@ -67,8 +68,11 @@ class RouteTesterActivity : ThemedActivity() {
     }
 
     class TesterModel : ViewModel() {
-        /** The selected target: a routing profile id, [TARGET_RUNNING] or [TARGET_DRAFT]; null until the first list. */
+        /** The shown target: a routing profile id, [TARGET_RUNNING] or [TARGET_DRAFT]; null until the first list. */
         var targetId: Long? = null
+
+        /** The target asked for, which the list may lack for a while: the running entry during a reload. Null follows the service. */
+        var pickedId: Long? = null
         var protocol = PROTOCOL_AUTO
         internal val state = MutableStateFlow<TestState>(TestState.Idle)
 
@@ -135,6 +139,7 @@ class RouteTesterActivity : ThemedActivity() {
         setupProtocols()
         binding.target.setOnItemClickListener { _, _, position, _ ->
             model.targetId = targets.getOrNull(position)?.id
+            model.pickedId = model.targetId
             updateHeader()
         }
         binding.test.setOnClickListener { runTest() }
@@ -152,6 +157,8 @@ class RouteTesterActivity : ThemedActivity() {
         // The service may have started or stopped meanwhile; the desktop follows statusChanged.
         refreshTargets()
     }
+
+    override fun onServiceStateChanged() = refreshTargets()
 
     override fun snackbarInternal(text: CharSequence): Snackbar =
         Snackbar.make(binding.coordinator, text, Snackbar.LENGTH_LONG)
@@ -176,7 +183,7 @@ class RouteTesterActivity : ThemedActivity() {
         binding.appLayout.error = null
     }
 
-    /** fillRouteCombo plus the running entry while connected; keeps the selection when it is still listed. */
+    /** fillRouteCombo plus the running entry while connected; shows the picked target when it is listed. */
     private fun refreshTargets(select: Long? = null, thenTest: Boolean = false) {
         lifecycleScope.launch {
             val routes = withContext(Dispatchers.IO) { RouteManager.usable() }
@@ -186,8 +193,9 @@ class RouteTesterActivity : ThemedActivity() {
             for (route in routes) list.add(Target(route.id, route.name))
             targets = list
             routeNames = routes.associate { it.id to it.name }
-            val wanted = select ?: model.targetId ?: initialTarget()
+            val wanted = select ?: model.pickedId ?: initialTarget().also { model.pickedId = it }
             val chosen = list.firstOrNull { it.id == wanted }
+                ?: list.firstOrNull { wanted == TARGET_RUNNING && it.id == DataStore.runningRouteId }
                 ?: list.firstOrNull { it.id == DataStore.currentRouteId }
                 ?: list.firstOrNull { it.id != TARGET_RUNNING }
             model.targetId = chosen?.id
@@ -198,11 +206,11 @@ class RouteTesterActivity : ThemedActivity() {
         }
     }
 
-    private fun initialTarget(): Long = when {
+    private fun initialTarget(): Long? = when {
         draftName != null -> TARGET_DRAFT
         intent.getLongExtra(EXTRA_ROUTE_ID, 0L) > 0L -> intent.getLongExtra(EXTRA_ROUTE_ID, 0L)
         DataStore.serviceState.connected -> TARGET_RUNNING
-        else -> DataStore.currentRouteId
+        else -> null
     }
 
     private fun updateHeader() {
@@ -428,7 +436,7 @@ class RouteTesterActivity : ThemedActivity() {
 
     private fun outboundLabel(tag: String, names: RuleNames): String = names.outbounds[tag]?.takeIf { it.isNotEmpty() } ?: tag
 
-    private fun originLabel(origin: RouteRuleOrigin): String = when (origin.kind) {
+    private fun originLabel(origin: RouteRuleOrigin, names: RuleNames): String = when (origin.kind) {
         RouteRuleOriginKind.PROFILE_RULE -> if (origin.name.isEmpty()) getString(R.string.route_tester_rule, origin.profileRule + 1)
         else getString(R.string.route_tester_rule_named, origin.name)
 
@@ -437,13 +445,15 @@ class RouteTesterActivity : ThemedActivity() {
         RouteRuleOriginKind.RESOLVE -> getString(R.string.route_tester_resolve)
         RouteRuleOriginKind.DNS_HIJACK -> getString(R.string.route_tester_dns_hijack)
         RouteRuleOriginKind.DNS_INBOUND_REJECT -> getString(R.string.route_tester_dns_in_guard)
+        RouteRuleOriginKind.EXCLUDED_APPS -> getString(R.string.route_tester_excluded_apps)
         RouteRuleOriginKind.AD_BLOCK -> getString(R.string.route_tester_adblock)
+        RouteRuleOriginKind.ENDPOINT_GATE -> getString(R.string.route_tester_endpoint_gate, outboundLabel(origin.name, names))
         RouteRuleOriginKind.TUNNEL_GATE -> getString(R.string.route_tester_tunnel_gate)
         RouteRuleOriginKind.BLOCK_FINAL -> getString(R.string.route_tester_block_final)
     }
 
     private fun ruleLabel(index: Int, ruleText: String, names: RuleNames): String {
-        if (index >= 0 && index < names.origins.size) return originLabel(names.origins[index])
+        if (index >= 0 && index < names.origins.size) return originLabel(names.origins[index], names)
         return ruleText.ifEmpty { "route.rules[$index]" }
     }
 

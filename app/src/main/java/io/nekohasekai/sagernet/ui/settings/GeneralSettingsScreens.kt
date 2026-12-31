@@ -11,6 +11,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.MultiSelectListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceDataStore
@@ -22,12 +23,17 @@ import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.bg.ServiceNotification
+import io.nekohasekai.sagernet.bg.root.RootClient
+import io.nekohasekai.sagernet.bg.root.RootExtras
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.SettingsRegistry
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
+import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.needReload
 import io.nekohasekai.sagernet.ktx.remove
+import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ui.MainActivity
 import io.nekohasekai.sagernet.update.UpdateScheduler
 import io.nekohasekai.sagernet.utils.AlwaysOnVpn
@@ -35,6 +41,9 @@ import io.nekohasekai.sagernet.utils.AppLocale
 import io.nekohasekai.sagernet.utils.BatteryOptimizations
 import io.nekohasekai.sagernet.utils.OemBackground
 import io.nekohasekai.sagernet.utils.Theme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.ui.ColorPickerPreference
 import moe.matsuri.nb4a.ui.SimpleMenuPreference
 
@@ -44,14 +53,36 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
     private lateinit var autoConnect: SwitchPreference
     private lateinit var alwaysOn: Preference
     private lateinit var battery: Preference
+    private lateinit var rootSettings: Preference
+    private lateinit var serviceMode: SimpleMenuPreference
+    private lateinit var killSwitch: SwitchPreference
 
     override fun bind() {
-        val serviceMode = pref<Preference>(Key.SERVICE_MODE)
+        serviceMode = pref(SettingsRegistry.SERVICE_MODE.key)
+        rootSettings = pref(KEY_ROOT_SETTINGS)
         serviceMode.setOnPreferenceChangeListener { _, newValue ->
-            // Proxy mode ignores disable_mixed_inbound, so the mixed inbound comes back on at its kept port.
-            if (refusedByPorts(serviceMode, Key.SERVICE_MODE to newValue.toString())) return@setOnPreferenceChangeListener false
-            if (DataStore.serviceState.started) SagerNet.stopService()
-            true
+            val mode = newValue.toString()
+            // Proxy and Root mode ignore disable_mixed_inbound, so the mixed inbound comes back on at its kept port.
+            if (refusedByPorts(serviceMode, SettingsRegistry.SERVICE_MODE.key to mode)) return@setOnPreferenceChangeListener false
+            when {
+                mode == Key.MODE_ROOT && !DataStore.rootMode -> {
+                    enterRootMode(serviceMode)
+                    false
+                }
+
+                mode != Key.MODE_ROOT && DataStore.rootMode -> {
+                    leaveRootMode(serviceMode, mode)
+                    false
+                }
+
+                else -> {
+                    // Also a paused service, which counts as stopped.
+                    SagerNet.stopService()
+                    RootExtras.syncVpnServiceComponent(requireContext(), mode)
+                    showRootSettings(mode)
+                    true
+                }
+            }
         }
         // The boot receiver follows the switch at once, not only at the next service start.
         autoConnect = pref(SettingsRegistry.REMEMBER_ENABLE.key)
@@ -60,15 +91,25 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
             true
         }
         if (Build.VERSION.SDK_INT < 28) {
-            pref<Preference>(Key.METERED_NETWORK).remove()
+            pref<Preference>(SettingsRegistry.METERED_NETWORK.key).remove()
         }
-        pref<SwitchPreference>(Key.HIDE_FROM_RECENT_APPS).setOnPreferenceChangeListener { _, newValue ->
+        pref<SwitchPreference>(SettingsRegistry.HIDE_FROM_RECENT_APPS.key).setOnPreferenceChangeListener { _, newValue ->
             MainActivity.applyHideFromRecentApps(requireContext(), newValue as Boolean)
             true
         }
-        reloadOn(Key.METERED_NETWORK, Key.ALLOW_BYPASS)
-        pref<SwitchPreference>(SettingsRegistry.KILL_SWITCH.key).setOnPreferenceChangeListener { _, newValue ->
-            if (newValue == false) SagerNet.killSwitchOff()
+        killSwitch = pref(SettingsRegistry.KILL_SWITCH.key)
+        killSwitch.setOnPreferenceChangeListener { _, newValue ->
+            if (newValue == false) {
+                SagerNet.killSwitchOff()
+                // Kept root rules outlive a killed service, which would have taken the broadcast.
+                val state = DataStore.serviceState
+                if (DataStore.rootMode && (state == BaseService.State.Stopped || state == BaseService.State.Idle)) {
+                    cleanUpRoot()
+                }
+            } else {
+                // A paused service starts again, once the value is stored.
+                SagerNet.networkActionsChanged()
+            }
             // It keeps the direct IPs of enable_tun_routing in the tun.
             if (DataStore.enableTunRouting) needReload()
             true
@@ -93,10 +134,72 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
         }
 
         pref<Preference>(KEY_UPDATES).isVisible = BuildConfig.IN_APP_UPDATER
-        pref<Preference>(Key.UPDATE_CHECK_AUTO).setOnPreferenceChangeListener { _, newValue ->
+        pref<Preference>(SettingsRegistry.UPDATE_CHECK_AUTO.key).setOnPreferenceChangeListener { _, newValue ->
             UpdateScheduler.schedule(enabled = newValue as Boolean)
             true
         }
+    }
+
+    /** The root manager asks first; without root the mode stays. */
+    private fun enterRootMode(serviceMode: SimpleMenuPreference) = changeModeLater(serviceMode) {
+        if (!withContext(Dispatchers.IO) { runCatching { RootClient.requestRoot() }.getOrDefault(false) }) {
+            toast(R.string.root_no_access)
+            return@changeModeLater
+        }
+        SagerNet.stopService()
+        serviceMode.value = Key.MODE_ROOT
+        RootExtras.syncVpnServiceComponent(requireContext())
+        rootSettings.isVisible = true
+    }
+
+    /**
+     * The root service stops before the mode changes and the root rules go after it: rules a kill switch kept at that
+     * stop would block the apps they captured in the new mode.
+     */
+    private fun leaveRootMode(serviceMode: SimpleMenuPreference, mode: String) = changeModeLater(serviceMode) {
+        // Leaving the screen ends this, so a stopped service is not waited for.
+        if (DataStore.serviceState == BaseService.State.Stopped) SagerNet.stopService() else SagerNet.stopServiceAndWait()
+        // The main activity binds the new mode's service as soon as the mode is written.
+        RootExtras.syncVpnServiceComponent(requireContext(), mode)
+        serviceMode.value = mode
+        showRootSettings(mode)
+        cleanUpRoot()
+    }
+
+    /**
+     * Nothing about root shows without root this app could get, but a root setting still in use keeps what turns it
+     * off: Root mode its menu entry, "Use in VPN mode" the Root screen, which VPN mode keeps for VPN + root.
+     */
+    private fun showRootSettings(mode: String = DataStore.serviceMode) {
+        val root = RootClient.available || DataStore.rootMode
+        rootSettings.isVisible = (root || DataStore.rootVpnRedirect) && mode != Key.MODE_PROXY
+        killSwitch.setSummary(if (root) R.string.kill_switch_summary_root else R.string.kill_switch_summary)
+        val values = resources.getStringArray(R.array.service_mode_values)
+        val keep = values.indices.filter { root || values[it] != Key.MODE_ROOT }
+        if (keep.size == serviceMode.entryValues?.size) return
+        val entries = resources.getStringArray(R.array.service_modes)
+        serviceMode.entryValues = Array<CharSequence>(keep.size) { values[keep[it]] }
+        serviceMode.entries = Array<CharSequence>(keep.size) { entries[keep[it]] }
+    }
+
+    /**
+     * The menu is off while [change] runs. Turning it back on rebinds it, which also drops the refused pick from its
+     * spinner: picking the same entry again would not reach the listener otherwise.
+     */
+    private fun changeModeLater(serviceMode: SimpleMenuPreference, change: suspend () -> Unit) {
+        serviceMode.isEnabled = false
+        lifecycleScope.launch {
+            try {
+                change()
+            } finally {
+                serviceMode.isEnabled = true
+            }
+        }
+    }
+
+    private fun cleanUpRoot() {
+        // granted is false in a fresh UI process; the bridge asks :bg, which has its own grant.
+        if (RootClient.notDenied) runOnDefaultDispatcher { runCatching { RootClient.cleanup() }.onFailure { Logs.w(it) } }
     }
 
     override fun onResume() {
@@ -106,6 +209,9 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
 
     private fun refreshStates() {
         if (!::battery.isInitialized) return
+        // The always-on VPN may have changed it.
+        serviceMode.value = DataStore.serviceMode
+        showRootSettings()
         val context = requireContext()
         battery.setSummary(
             when (BatteryOptimizations.state(context)) {
@@ -132,6 +238,7 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
         const val KEY_BATTERY_OPTIMIZATION = "batteryOptimization"
         const val KEY_BACKGROUND_RESTRICTIONS = "backgroundRestrictions"
         const val KEY_UPDATES = "cag_updates"
+        const val KEY_ROOT_SETTINGS = "rootSettings"
     }
 }
 
@@ -139,8 +246,8 @@ class GeneralSettingsFragment : SettingsScreenFragment(R.xml.settings_general) {
 class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_appearance) {
 
     override fun bind() {
-        val appTheme = pref<ColorPickerPreference>(Key.APP_THEME)
-        val useSystemTheme = pref<SwitchPreference>(Key.USE_SYSTEM_THEME)
+        val appTheme = pref<ColorPickerPreference>(SettingsRegistry.APP_THEME.key)
+        val useSystemTheme = pref<SwitchPreference>(SettingsRegistry.USE_SYSTEM_THEME.key)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             useSystemTheme.isVisible = false
         } else {
@@ -155,22 +262,22 @@ class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_appeara
             applyThemeInstantly()
             true
         }
-        pref<SimpleMenuPreference>(Key.NIGHT_THEME).setOnPreferenceChangeListener { _, newTheme ->
+        pref<SimpleMenuPreference>(SettingsRegistry.NIGHT_THEME.key).setOnPreferenceChangeListener { _, newTheme ->
             Theme.applyNightTheme((newTheme as String).toInt())
             true
         }
         // AMOLED black: recreate the host so the overlay is applied or removed
-        pref<SwitchPreference>(Key.AMOLED_THEME).setOnPreferenceChangeListener { _, _ ->
+        pref<SwitchPreference>(SettingsRegistry.AMOLED_THEME.key).setOnPreferenceChangeListener { _, _ ->
             applyThemeInstantly()
             true
         }
-        pref<SimpleMenuPreference>(Key.APP_LANGUAGE).setOnPreferenceChangeListener { _, newValue ->
+        pref<SimpleMenuPreference>(SettingsRegistry.APP_LANGUAGE.key).setOnPreferenceChangeListener { _, newValue ->
             AppLocale.apply(newValue as String)
             true
         }
         DataStore.configurationStore.registerChangeListener(notificationListener)
 
-        pref<MultiSelectListPreference>(Key.NOTIFICATION_ACTIONS).summaryProvider =
+        pref<MultiSelectListPreference>(SettingsRegistry.NOTIFICATION_ACTIONS.key).summaryProvider =
             Preference.SummaryProvider<MultiSelectListPreference> { p ->
                 val chosen = p.values
                 p.entryValues.indices.filter { p.entryValues[it].toString() in chosen }
@@ -189,7 +296,7 @@ class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_appeara
     // After the write, so the service reads the new value.
     private val notificationListener = object : OnPreferenceDataStoreChangeListener {
         override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-            if (key in NOTIFICATION_KEYS && DataStore.serviceState.started) SagerNet.refreshNotification()
+            if (key == SettingsRegistry.APP_LANGUAGE.key || key in NOTIFICATION_KEYS && DataStore.serviceState.started) SagerNet.refreshNotification()
         }
     }
 
@@ -199,7 +306,7 @@ class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_appeara
     }
 
     override fun onDisplayPreferenceDialog(preference: Preference) {
-        if (preference.key == Key.NOTIFICATION_ACTIONS) {
+        if (preference.key == SettingsRegistry.NOTIFICATION_ACTIONS.key) {
             pickNotificationActions(preference as MultiSelectListPreference)
         } else {
             super.onDisplayPreferenceDialog(preference)
@@ -279,6 +386,9 @@ class AppearanceSettingsFragment : SettingsScreenFragment(R.xml.settings_appeara
 
     private companion object {
         const val KEY_NOTIFICATION_PERMISSION = "notificationPermission"
-        val NOTIFICATION_KEYS = setOf(Key.NOTIFICATION_ACTIONS, Key.SHOW_DIRECT_SPEED, Key.SHOW_GROUP_IN_NOTIFICATION)
+        val NOTIFICATION_KEYS = setOf(
+            SettingsRegistry.NOTIFICATION_ACTIONS.key, SettingsRegistry.SHOW_DIRECT_SPEED.key,
+            SettingsRegistry.SHOW_GROUP_IN_NOTIFICATION.key,
+        )
     }
 }

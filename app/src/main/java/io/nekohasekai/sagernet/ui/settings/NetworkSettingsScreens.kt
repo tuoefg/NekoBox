@@ -16,9 +16,10 @@ import io.nekohasekai.sagernet.database.SettingsRegistry
 import io.nekohasekai.sagernet.database.preference.EditTextPreferenceModifiers
 import io.nekohasekai.sagernet.group.RemoteRouteUpdater
 import io.nekohasekai.sagernet.ktx.needReload
+import io.nekohasekai.sagernet.outbound.config.GeneratorSettings
 import io.nekohasekai.sagernet.ui.AppManagerActivity
-import io.nekohasekai.sagernet.ui.GroupSettingsActivity
 import io.nekohasekai.sagernet.ui.iplist.IpListsActivity
+import io.nekohasekai.sagernet.ui.profile.passwordSummary
 import io.nekohasekai.sagernet.ui.route.RouteQuickSwitch
 import io.nekohasekai.sagernet.validation.Empty
 import io.nekohasekai.sagernet.validation.Family
@@ -30,7 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.ui.EditConfigPreference
 import moe.matsuri.nb4a.ui.MTUPreference
-import kotlin.math.abs
 
 /**
  * The mixed inbound (Basic Settings › Inbound Settings) and the DNS server port (Basic Settings › Core), plus the
@@ -49,8 +49,8 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
         val auth = pref<SwitchPreference>(SettingsRegistry.INBOUND_AUTH.key)
         val user = pref<EditTextPreference>(SettingsRegistry.INBOUND_USER.key)
         val pass = pref<EditTextPreference>(SettingsRegistry.INBOUND_PASS.key)
-        val appendHttpProxy = pref<SwitchPreference>(Key.APPEND_HTTP_PROXY)
-        val httpProxyBypass = pref<EditTextPreference>(Key.HTTP_PROXY_BYPASS)
+        val appendHttpProxy = pref<SwitchPreference>(SettingsRegistry.APPEND_HTTP_PROXY.key)
+        val httpProxyBypass = pref<EditTextPreference>(SettingsRegistry.HTTP_PROXY_BYPASS.key)
         val dnsInPort = pref<EditTextPreference>(SettingsRegistry.CORE_DNS_IN_PORT.key)
 
         // The four local listeners need distinct ports; the Clash and sing-box API ports are on the Core screen.
@@ -64,7 +64,7 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
             val address = DataStore.inboundAddress
             Validation.ip(address).ifEmpty { null }?.let { vtr(R.string.validation_form_issue, address, it) }.orEmpty()
         }
-        pass.summaryProvider = GroupSettingsActivity.PasswordSummaryProvider
+        passwordSummary(pass.key)
         httpProxyBypass.setOnBindEditTextListener(EditTextPreferenceModifiers.Hosts)
         httpProxyBypass.summaryProvider = LinesSummaryProvider(maxLines = 1)
         pref<EditConfigPreference>(SettingsRegistry.CUSTOM_INBOUND.key).useConfigStore(SettingsRegistry.CUSTOM_INBOUND.key)
@@ -72,7 +72,6 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
         allowLan.isChecked = DataStore.allowLanAccess
         allowLan.setOnPreferenceChangeListener { _, newValue ->
             DataStore.inboundAddress = if (newValue as Boolean) SettingsRegistry.LAN_ADDRESS else SettingsRegistry.LOOPBACK_ADDRESS
-            needReload()
             true
         }
 
@@ -109,7 +108,7 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
             if (!disabled && refusedByPorts(disableMixed, SettingsRegistry.DISABLE_MIXED_INBOUND.key to "false")) {
                 return@setOnPreferenceChangeListener false
             }
-            if (disabled && DataStore.serviceMode == Key.MODE_PROXY) {
+            if (disabled && DataStore.serviceMode != Key.MODE_VPN) {
                 Toast.makeText(
                     requireContext(),
                     getString(R.string.disable_mixed_inbound_proxy_toast, DataStore.inboundSocksPort),
@@ -117,19 +116,16 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
                 ).show()
             }
             updateMixedState(disabled)
-            needReload()
             true
         }
         auth.setOnPreferenceChangeListener { _, newValue ->
             user.isEnabled = newValue as Boolean
             pass.isEnabled = newValue
             updateHttpProxyState(authOn = newValue)
-            needReload()
             true
         }
         appendHttpProxy.setOnPreferenceChangeListener { _, newValue ->
             updateHttpProxyState(append = newValue as Boolean)
-            needReload()
             true
         }
         // VpnService.Builder.setHttpProxy needs Android 10.
@@ -139,13 +135,8 @@ class InboundSettingsFragment : SettingsScreenFragment(R.xml.settings_inbound) {
         }
         randomPort.setOnPreferenceChangeListener { _, newValue ->
             // Off again, the mixed inbound comes back on its fixed port.
-            if (newValue == false && refusedByPorts(randomPort, SettingsRegistry.RANDOM_INBOUND_PORT.key to "false")) {
-                return@setOnPreferenceChangeListener false
-            }
-            needReload()
-            true
+            newValue == true || !refusedByPorts(randomPort, SettingsRegistry.RANDOM_INBOUND_PORT.key to "false")
         }
-        reloadOn(user.key, pass.key, httpProxyBypass.key)
     }
 
     private companion object {
@@ -159,10 +150,6 @@ class TunSettingsFragment : SettingsScreenFragment(R.xml.settings_tun) {
     private lateinit var proxyApps: SwitchPreference
 
     override fun bind() {
-        reloadOn(
-            SettingsRegistry.VPN_MTU.key, SettingsRegistry.VPN_IPV6.key,
-            SettingsRegistry.ENABLE_TUN_ROUTING.key,
-        )
         val mtu = pref<MTUPreference>(SettingsRegistry.VPN_MTU.key)
         val vpnIpv6 = pref<SwitchPreference>(SettingsRegistry.VPN_IPV6.key)
         validation.bind(mtu.key, Validation.Rules.int(MIN_MTU.toLong(), MAX_MTU.toLong(), Empty.Required)).gate()
@@ -179,18 +166,15 @@ class TunSettingsFragment : SettingsScreenFragment(R.xml.settings_tun) {
         bypass.setOnPreferenceChangeListener { _, newValue ->
             DataStore.disablePrivateRangeBypass = !(newValue as Boolean)
             ranges.isEnabled = newValue
-            needReload()
             true
         }
         val saved = DataStore.vpnPrivateRanges
         val widened = saved.map(SettingChecks::withPrefixLength)
         if (widened != saved) ranges.showUnsaved(widened.joinToString("\n"))
-        reloadOn(ranges.key)
         // Checked only while the bypass is on: the list is disabled, neither checked nor used, while it is off.
         validation.bindLines(ranges.key, SettingChecks::privateRange).gate()
         pref<Preference>(KEY_RESTORE_RANGES).setOnPreferenceClickListener {
             ranges.text = SettingsRegistry.DEFAULT_PRIVATE_RANGES.joinToString("\n")
-            needReload()
             true
         }
 
@@ -201,19 +185,26 @@ class TunSettingsFragment : SettingsScreenFragment(R.xml.settings_tun) {
         pref<Preference>(KEY_RESTORE_ADDRESSES).setOnPreferenceClickListener {
             ipv4.text = SettingsRegistry.DEFAULT_TUN_IPV4_CIDR
             ipv6.text = SettingsRegistry.DEFAULT_TUN_IPV6_CIDR
-            needReload()
             true
         }
 
-        proxyApps = pref(Key.PROXY_APPS)
-        // Only switching it on opens the app list: that screen turns per-app proxy on, so it could never go off here.
+        proxyApps = pref(SettingsRegistry.PROXY_APPS.key)
+        proxyApps.setOnPreferenceClickListener {
+            openAppList()
+            true
+        }
+        // Without a list the mode changes nothing, so switching it on opens the list.
         proxyApps.setOnPreferenceChangeListener { _, newValue ->
-            if (newValue as Boolean) {
-                DataStore.dirty = true
-                startActivity(Intent(activity, AppManagerActivity::class.java))
+            when {
+                GeneratorSettings.splitLines(DataStore.individual).isNotEmpty() -> needReload()
+                newValue as Boolean -> openAppList()
             }
             true
         }
+    }
+
+    private fun openAppList() {
+        startActivity(Intent(requireContext(), AppManagerActivity::class.java))
     }
 
     override fun onResume() {
@@ -247,37 +238,10 @@ class RoutingSettingsFragment : SettingsScreenFragment(R.xml.settings_routing) {
             true
         }
 
-        reloadOn(
-            SettingsRegistry.OUTBOUND_DOMAIN_STRATEGY.key, SettingsRegistry.DOMAIN_STRATEGY.key,
-            SettingsRegistry.RULESET_MIRROR.key, SettingsRegistry.ADBLOCK_ENABLE.key,
+        bindAutoUpdate(
+            KEY_AUTO_UPDATE, KEY_AUTO_UPDATE_INTERVAL, DataStore::routeAutoUpdate,
+            -SettingsRegistry.ROUTE_AUTO_UPDATE.default, RemoteRouteUpdater::schedule,
         )
-
-        val enabled = pref<SwitchPreference>(KEY_AUTO_UPDATE)
-        val interval = pref<EditTextPreference>(KEY_AUTO_UPDATE_INTERVAL)
-        fun minutes() = abs(DataStore.routeAutoUpdate).takeIf { it > 0 } ?: -SettingsRegistry.ROUTE_AUTO_UPDATE.default
-
-        enabled.isChecked = DataStore.routeAutoUpdate > 0
-        interval.text = minutes().toString()
-        interval.isEnabled = enabled.isChecked
-        interval.summaryProvider = Preference.SummaryProvider<EditTextPreference> {
-            getString(R.string.auto_update_interval_sum, minutes())
-        }
-        interval.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
-
-        enabled.setOnPreferenceChangeListener { _, newValue ->
-            val on = newValue as Boolean
-            DataStore.routeAutoUpdate = if (on) minutes() else -minutes()
-            interval.isEnabled = on
-            RemoteRouteUpdater.schedule()
-            true
-        }
-        interval.setOnPreferenceChangeListener { _, newValue ->
-            val value = newValue?.toString()?.trim()?.toIntOrNull() ?: return@setOnPreferenceChangeListener false
-            DataStore.routeAutoUpdate = if (enabled.isChecked) value else -value
-            RemoteRouteUpdater.schedule()
-            true
-        }
-        validation.bind(interval.key, SettingChecks.autoUpdateMinutes).gate()
     }
 
     override fun onResume() {

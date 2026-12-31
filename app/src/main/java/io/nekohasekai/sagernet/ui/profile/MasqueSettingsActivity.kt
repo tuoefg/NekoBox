@@ -15,12 +15,15 @@ import io.nekohasekai.sagernet.ui.warp.WarpClient
 import io.nekohasekai.sagernet.ui.warp.WarpGenerate
 import io.nekohasekai.sagernet.ui.warp.setFieldText
 import io.nekohasekai.sagernet.validation.Validation
+import io.nekohasekai.sagernet.validation.hostPrefixed
 
 /** MASQUE endpoint: the TLS camouflage (no Reality, masque.cpp strips it) and QUIC blocks; the rest through Raw JSON. */
 class MasqueSettingsActivity : BindingSettingsActivity<Masque>() {
 
     override fun createEntity() = Masque()
     override val preferencesResource = R.xml.masque_preferences
+
+    private val handshake = HandshakeRow(this)
 
     init {
         pbm.text("name")
@@ -38,13 +41,14 @@ class MasqueSettingsActivity : BindingSettingsActivity<Masque>() {
     }
 
     // edit_masque.cpp: comma-separated addresses are accepted too, and bare ones are saved with /32 or /128
-    override fun Masque.serialize() {
-        pbm.fromCacheAll(this)
-        address = Masque.hostPrefixed(address.flatMap { it.replace(" ", "").split(',') })
+    override fun Masque.readUnboundFromCache() {
+        if (serverPort == 0) serverPort = DEFAULT_PORT
+        address = hostPrefixed(address.flatMap { it.replace(" ", "").split(',') })
     }
 
     override fun ValidationForm.bindValidation() {
         bind("mtu", Validation.Rules.int(0, Int.MAX_VALUE.toLong()))
+        handshake.bindValidation(this) { validationOutbound() }
     }
 
     override fun PreferenceFragmentCompat.onPreferencesCreated() {
@@ -52,8 +56,14 @@ class MasqueSettingsActivity : BindingSettingsActivity<Masque>() {
         numberInput("mtu")
         passwordSummary("private_key")
         multilineInput("address")
-        TlsBlock.setup(this, mustTls = true)
+        TlsBlock.setup(
+            this, mustTls = true,
+            without = TlsBlock.REALITY_ROWS +
+                listOf("tls.disable_sni", "tls.alpn", "tls.certificate_sha256", "tls.certificate_public_key_sha256", "tlsEchCategory"),
+        )
         QuicBlock.setup(this)
+        handshake.setup(this)
+        onMenu("http_version") { handshake.setBlocked(this, it == "2") }
 
         // EditMasque::applyWarpIdentity (edit_masque.cpp:92-111)
         WarpGenerate.bindEditorRow(

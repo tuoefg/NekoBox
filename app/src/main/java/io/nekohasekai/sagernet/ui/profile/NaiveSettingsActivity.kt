@@ -4,10 +4,11 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.outbound.common.Pem
+import io.nekohasekai.sagernet.outbound.common.TLS_FRAGMENT_SEGMENT
 import io.nekohasekai.sagernet.outbound.types.Naive
 import io.nekohasekai.sagernet.outbound.types.NaiveChecks
 import io.nekohasekai.sagernet.ui.ValidationForm
-import io.nekohasekai.sagernet.ui.json.ProfileJson
 import io.nekohasekai.sagernet.validation.CommonChecks
 import io.nekohasekai.sagernet.validation.Validation
 
@@ -21,35 +22,35 @@ class NaiveSettingsActivity : BindingSettingsActivity<Naive>() {
         pbm.text("server")
         pbm.int("serverPort")
         pbm.text("username")
-        pbm.text("password")
+        pbm.text("password", raw = true)
         pbm.bool("quic")
         pbm.text("congestion_control")
         pbm.int("insecure_concurrency")
         pbm.bool("uot")
+        pbm.text("stream_receive_window")
+        pbm.text("connection_receive_window")
+        pbm.text("connection_rotation_interval")
         // naive reads only server name, certificates, ECH and the fragment flag of the TLS block
         pbm.text("tls.server_name")
         pbm.text("tls.certificate")
-        pbm.tri("tls.fragment", "tls.fragment_unspecified")
+        pbm.defaultableText("tls.fragment_method", "tls.fragment_unspecified", "tls.fragment")
         pbm.bool("tls.ech.enabled")
         pbm.text("tls.ech.config")
         pbm.text("tls.ech.serverName")
         pbm.text("tls.ech.resolver")
     }
 
-    /** The header text init() wrote and the list it shows; null on a recreated screen until first read. */
+    /** The header text the cache was filled with and the list it shows; null on a recreated screen until first read. */
     private var loaded: Pair<String, List<String>>? = null
 
     // edit_naive.cpp: the extra headers are edited as Name="value" text (Configs::getHeadersString / parseHeaderPairs)
-    override fun Naive.init() {
-        pbm.writeToCacheAll(this)
-        DataStore.profileCacheStore.putString(KEY_RAW_JSON, ProfileJson.text(this))
+    override fun Naive.writeUnboundToCache() {
         val text = headersText(extra_headers)
         loaded = text to ArrayList(extra_headers)
         DataStore.profileCacheStore.putString("extra_headers", text)
     }
 
-    override fun Naive.serialize() {
-        pbm.fromCacheAll(this)
+    override fun Naive.readUnboundFromCache() {
         extra_headers = ArrayList(headersOf(DataStore.profileCacheStore.getString("extra_headers").orEmpty()))
     }
 
@@ -91,12 +92,13 @@ class NaiveSettingsActivity : BindingSettingsActivity<Naive>() {
         portInput("serverPort")
         numberInput("insecure_concurrency")
         passwordSummary("password")
-        multilineInput("extra_headers", "tls.certificate", "tls.ech.config")
+        multilineInput("extra_headers", "tls.ech.config")
+        pemInput(Pem.Kind.Certificate, "tls.certificate")
         echInputs("tls.ech")
         onSwitch("tls.ech.enabled") { setVisible(it, "tls.ech.config", "tls.ech.queryTarget") }
-        // limited TLS: only the custom (dialer-level) fragment reaches naive (dialog_edit_profile.cpp:765)
+        // limited TLS: only the custom (dialer-level) fragment reaches naive, which stands in for segment alone
         if (DataStore.fragmentImplementation == "custom") {
-            presetTriSummary("tls.fragment", DataStore.fragmentDefaultOn)
+            presetFragmentSummary("tls.fragment", DataStore.fragmentDefaultMethod.takeIf { it == TLS_FRAGMENT_SEGMENT }.orEmpty())
         } else {
             findPreference<Preference>("tls.fragment")?.isEnabled = false
             fixedSummary("tls.fragment", R.string.preset_fragment_custom_only)

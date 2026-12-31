@@ -1,29 +1,40 @@
 package io.nekohasekai.sagernet.outbound.config
 
+import androidx.annotation.StringRes
+import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.outbound.Outbound
-import io.nekohasekai.sagernet.outbound.OutboundFactory
+import io.nekohasekai.sagernet.outbound.Protocols
+import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.types.AutoSelector
 import io.nekohasekai.sagernet.outbound.types.Custom
+import io.nekohasekai.sagernet.validation.vtr
 import java.util.EnumMap
 import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 
 /** AutoSelectorSkip (AutoSelectorPlan.h:12-27) with the texts of AutoSelectorSkipReason (AutoSelectorPlan.cpp:225-243). */
-enum class AutoSelectorSkip(@JvmField val reason: String) {
-    Missing("missing profile"),
-    MetaType("chain or auto selector"),
-    CoreTransitions("needs too many core switches"),
-    ExtraCore("extra-core profile"),
-    FullConfig("full config profile"),
-    Malformed("config does not parse"),
-    Tailscale("Tailscale profile"),
-    ManagementEndpoint("OpenVPN, OpenConnect or IKEv2 profile"),
-    NameFilter("filtered out by name"),
-    CountryFilter("filtered out by country"),
-    XrayFullChained("Xray full config cannot be combined with the group's proxies"),
+enum class AutoSelectorSkip(@param:StringRes private val textId: Int) {
+    Missing(R.string.autosel_skip_missing),
+    MetaType(R.string.autosel_skip_meta),
+    CoreTransitions(R.string.autosel_skip_core_transitions),
+    ExtraCore(R.string.autosel_skip_extra_core),
+    FullConfig(R.string.autosel_skip_full_config),
+    Malformed(R.string.autosel_skip_malformed),
+    Tailscale(R.string.autosel_skip_tailscale),
+    ManagementEndpoint(R.string.autosel_skip_management),
+    NameFilter(R.string.autosel_skip_name),
+    CountryFilter(R.string.autosel_skip_country),
+    ServiceFilter(R.string.autosel_skip_service),
+    ServiceUnchecked(R.string.autosel_skip_service_unchecked),
+    XrayFullChained(R.string.autosel_skip_xray_chained),
+    DirectChained(R.string.autosel_skip_direct_chained),
+    GroupProxy(R.string.autosel_skip_group_proxy),
+    Around(R.string.autosel_skip_around),
 
     /** Android only: a stored type this build cannot generate. */
-    Unsupported("type this build cannot use"),
+    Unsupported(R.string.autosel_skip_unsupported);
+
+    val reason: String get() = vtr(textId)
 }
 
 /** One profile of a tracked group as the plan reads it: the parsed outbound and the stored test columns. */
@@ -31,12 +42,14 @@ class SelectorMember(
     @JvmField val id: Long,
     /** Null when the row is gone. */
     @JvmField val outbound: Outbound?,
-    /** 0 untested, ms, -1 failed, -2 connect-only, -3 no network. */
+    /** 0 untested, ms, -1 failed, -2 connect-only, -3 no network, -4 stalled. */
     @JvmField val latency: Int,
     /** Unix seconds of [latency], 0 = never. */
     @JvmField val latencyAt: Long,
     /** ISO code of the last IP test, "" = unknown. */
     @JvmField val testCountry: String,
+    /** The stored service check document, "" = never checked. */
+    @JvmField val serviceChecks: String,
 )
 
 /** GroupsRepo::GetGroup with Group::Profiles(): the members in list order and the resolved landing / front proxy. */
@@ -51,6 +64,37 @@ class SelectorGroup(
     @JvmField val frontProxy: Outbound?,
     @JvmField val members: List<SelectorMember>,
 )
+
+/**
+ * What the started path puts around a whole selector, exit first: hops [behind] it, and hops [inFront] of it, which every
+ * member is dialed through. Its members leave out what is there already.
+ */
+class SelectorSurround(private val behind: List<Long> = emptyList(), private val inFront: List<Long> = emptyList()) {
+    val viaUpstream: Boolean get() = inFront.isNotEmpty()
+
+    internal operator fun contains(id: Long): Boolean = id in behind || id in inFront
+
+    /** A hop right beside the selector: as a member it would run through itself, and so always be the fastest. */
+    internal fun isBeside(id: Long): Boolean = id == behind.lastOrNull() || id == inFront.firstOrNull()
+
+    /** The hops of member [id] of [group], exit first. */
+    fun hopIds(id: Long, group: SelectorGroup): List<Long> {
+        val landing = if (group.landingProxyId in behind) -1 else group.landingProxyId
+        val front = if (group.frontProxyId in inFront) -1 else group.frontProxyId
+        return ProfileGroup(group.id, landing, front, group.name).wrap(listOf(id))
+    }
+
+    /** Whether a direct [member] of [group] would dial through a proxy. */
+    internal fun dialsOn(member: SelectorMember, group: SelectorGroup): Boolean =
+        HopKind.of(member.outbound) == HopKind.Direct && (viaUpstream || hopIds(member.id, group).last() != member.id)
+
+    internal fun problem(member: SelectorMember, group: SelectorGroup): HopProblem? = scanHops(
+        hopIds(member.id, group).map {
+            HopKind.of(if (it == member.id) member.outbound else if (it == group.landingProxyId) group.landingProxy else group.frontProxy)
+        },
+        tailIntoSing = viaUpstream,
+    ).problem
+}
 
 /** The storage the auto-selector plan reads: a tracked group, or null when it does not exist. */
 fun interface SelectorStore {
@@ -104,10 +148,6 @@ class AutoSelectorPlan internal constructor() {
         internal set
     var truncated = false
         internal set
-    var poolCapUsed = 0
-        internal set
-    var buildLimitUsed = 0
-        internal set
 
     /** The caller should URL-test [AutoSelectorPlanner.unmeasuredCandidates] and rerank before building. */
     var needsRanking = false
@@ -117,10 +157,14 @@ class AutoSelectorPlan internal constructor() {
     var error = ""
         internal set
 
+    /** Members left out because the others already run through them. */
+    internal val carriers = ArrayList<Long>()
+
     /** The tracked groups that exist, in [AutoSelector.gids] order. */
     var groups: List<SelectorGroup> = emptyList()
         internal set
 
+    internal var surround = SelectorSurround()
     internal var memberById: Map<Long, SelectorMember> = emptyMap()
     internal var memberGroups: Map<Long, SelectorGroup> = emptyMap()
 
@@ -128,48 +172,11 @@ class AutoSelectorPlan internal constructor() {
 
     fun member(id: Long): SelectorMember? = memberById[id]
 
-    /** The group member [id] was taken from: it was planned against that group's landing / front proxy, and is built with it. */
-    fun groupOf(id: Long): SelectorGroup? = memberGroups[id]
+    /** The hops of member [id]'s path, exit first: planned and built with the landing / front proxy of the group it was taken from. */
+    fun hopIds(id: Long): List<Long> = memberGroups[id]?.let { surround.hopIds(id, it) }.orEmpty()
 
-    /** The editor's plan summary (edit_autoselector.cpp:260-295): the error, or what would run and why. */
-    fun summary(): String {
-        if (error.isNotEmpty()) return error
-        val lines = ArrayList<String>()
-        val scope = if (groups.size > 1) "in the ${groups.size} groups" else "in the group"
-        lines.add("$eligible of $membersInGroup profiles $scope can be used; ${build.size} would run.")
-        if (tierBuilt.isNotEmpty()) {
-            val rest = tierBuilt.size - 1
-            val empty = ArrayList<String>()
-            val crowded = ArrayList<String>()
-            val counts = tierBuilt.mapIndexed { i, count ->
-                if (i < rest && count == 0) (if (tierEligible.getOrElse(i) { 0 } > 0) crowded else empty).add("${i + 1}")
-                "${if (i < rest) "${i + 1}" else "everything else"} → $count"
-            }
-            lines.add("By tier: ${counts.joinToString(", ")}.")
-            if (empty.size == 1) lines.add("No usable profile belongs to tier ${empty[0]}.")
-            if (empty.size > 1) lines.add("No usable profile belongs to tiers ${empty.joinToString(", ")}.")
-            if (crowded.size == 1) lines.add("Too few profiles may run to cover every tier, so tier ${crowded[0]} runs none.")
-            if (crowded.size > 1) {
-                lines.add("Too few profiles may run to cover every tier, so tiers ${crowded.joinToString(", ")} run none.")
-            }
-        }
-        if (missingGroups == 1) lines.add("1 tracked group no longer exists and is skipped.")
-        if (missingGroups > 1) lines.add("$missingGroups tracked groups no longer exist and are skipped.")
-        if (skipped.isNotEmpty()) {
-            lines.add("Skipped: " + skipped.joinToString(", ") { (skip, count) -> "$count ${skip.reason}" } + ".")
-        }
-        if (truncated) {
-            val kept = if (tierBuilt.isNotEmpty()) "the best-ranked ones of each tier" else "the best-ranked ones"
-            lines.add("More than $poolCapUsed profiles match, so only $kept are kept.")
-        }
-        if (rankedByTest > 0) lines.add("$rankedByTest have a recent test result that will be reused.")
-        if (needsRanking) {
-            lines.add(
-                "The rest will be measured as the selector starts: it runs as soon as enough profiles work, and " +
-                    "switches to the full ranking once all are measured.",
-            )
-        }
-        return lines.joinToString(" ")
+    fun skipReasons(): String = skipped.joinToString(vtr(R.string.autosel_list_separator)) { (skip, count) ->
+        vtr(R.string.autosel_plan_skip_item, count, skip.reason)
     }
 }
 
@@ -181,6 +188,7 @@ class AutoSelectorPlan internal constructor() {
 class AutoSelectorPlanner @JvmOverloads constructor(
     private val store: SelectorStore,
     private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val surround: SelectorSurround = SelectorSurround(),
 ) {
 
     /**
@@ -221,29 +229,53 @@ class AutoSelectorPlanner @JvmOverloads constructor(
      * mode the members are stable-sorted by tier and both caps keep each tier a share ([AutoSelectorPlan.tierOf]).
      */
     fun plan(selectorId: Long, selector: AutoSelector): AutoSelectorPlan {
-        val plan = AutoSelectorPlan()
         selector.normalize()
-        plan.poolCapUsed = AutoSelector.POOL_CAP
-        plan.buildLimitUsed = selector.buildLimit
+        return plan(selectorId, selector, selector.pool, selector.buildLimit)
+    }
+
+    /**
+     * PlanRuleAutoSelector: for a selector that routing rules use. Every eligible member goes into the build, best stored
+     * result first, as the core looks for the working ones itself; in priority mode each [AutoSelector.RULE_POOL_SIZE] in
+     * a row keep a share of every tier.
+     */
+    fun planForRule(selectorId: Long, selector: AutoSelector): AutoSelectorPlan {
+        selector.normalize()
+        val plan = plan(selectorId, selector, emptyList(), AutoSelector.POOL_CAP)
+        if (!selector.prioritized) return plan
+        var rest = plan.build
+        val build = ArrayList<Long>(rest.size)
+        while (rest.isNotEmpty()) {
+            val next = capByTier(rest, AutoSelector.RULE_POOL_SIZE, plan.tiers, selector.tiers.size)
+            build += next
+            val taken = next.toHashSet()
+            rest = rest.filter { it !in taken }
+        }
+        plan.build = build
+        return plan
+    }
+
+    private fun plan(selectorId: Long, selector: AutoSelector, pool: List<Long>, buildLimit: Int): AutoSelectorPlan {
+        val plan = AutoSelectorPlan()
         val now = clock()
         val tracked = track(selector)
         plan.missingGroups = tracked.missing
         if (tracked.groups.isEmpty()) {
-            plan.error = if (selector.gids.isEmpty()) "Auto selector tracks no group"
-            else "Auto selector points at a group that no longer exists"
+            plan.error = vtr(if (selector.gids.isEmpty()) R.string.autosel_error_no_tracked_group else R.string.autosel_error_no_group)
             return plan
         }
         plan.groups = tracked.groups
+        plan.surround = surround
         plan.memberById = tracked.byId
         plan.memberGroups = tracked.groupOf
         val members = eligibleMembers(selectorId, selector, tracked, now, plan)
         plan.eligible = members.size
         if (members.isEmpty()) {
-            plan.error = "Auto selector has no usable members"
+            plan.error = vtr(R.string.autosel_error_no_members)
+            if (plan.skipped.isNotEmpty()) plan.error += " (${plan.skipReasons()})"
             return plan
         }
 
-        var ordered = orderMembers(members, selector.pool, selector, tracked, now)
+        var ordered = orderMembers(members, pool, selector, tracked, now)
         val noTier = selector.tiers.size
         plan.truncated = ordered.size > AutoSelector.POOL_CAP
         if (selector.prioritized) {
@@ -252,14 +284,14 @@ class AutoSelectorPlanner @JvmOverloads constructor(
             plan.tierEligible = tierCounts(ordered, plan.tiers, noTier)
             ordered = capByTier(ordered, AutoSelector.POOL_CAP, plan.tiers, noTier)
             plan.pool = ordered
-            plan.build = capByTier(ordered, selector.buildLimit, plan.tiers, noTier)
+            plan.build = capByTier(ordered, buildLimit, plan.tiers, noTier)
             plan.tierBuilt = tierCounts(plan.build, plan.tiers, noTier)
         } else {
             if (plan.truncated) ordered = ordered.take(AutoSelector.POOL_CAP)
             plan.pool = ordered
-            plan.build = ordered.take(selector.buildLimit)
+            plan.build = ordered.take(buildLimit)
         }
-        if (ordered.size > selector.buildLimit) {
+        if (ordered.size > buildLimit) {
             plan.needsRanking = plan.build.any { effectiveLatency(tracked.byId[it], now) == 0 }
         }
         return plan
@@ -331,7 +363,8 @@ class AutoSelectorPlanner @JvmOverloads constructor(
 
     // excludedCountries: "!RU" items, removed whether or not includes are given; [tiers] in tier order, priority strategy only.
     private class Filters(
-        val name: Pattern?, val countries: Set<String>, val excludedCountries: Set<String>, val tiers: List<TierFilter>,
+        val name: Pattern?, val countries: Set<String>, val excludedCountries: Set<String>, val services: List<String>,
+        val tiers: List<TierFilter>,
     )
 
     // buildFilters (cpp:40-67): an invalid regex filters nothing (the editor refuses to save one).
@@ -363,7 +396,7 @@ class AutoSelectorPlanner @JvmOverloads constructor(
             }
             TierFilter(tier.gid, compiled, true)
         }
-        return Filters(name, countries, excludedCountries, tiers)
+        return Filters(name, countries, excludedCountries, selector.serviceFilter, tiers)
     }
 
     // memberTierOf (cpp:69-80): first match wins, tiers.size when none does; an invalid pattern matches nothing.
@@ -383,12 +416,11 @@ class AutoSelectorPlanner @JvmOverloads constructor(
         val type = outbound.type
         if (type == "chain" || type == "autoselector") return AutoSelectorSkip.MetaType
         if (type == "tailscale") return AutoSelectorSkip.Tailscale
-        if (OutboundFactory.isVpnEndpoint(type)) return AutoSelectorSkip.ManagementEndpoint
-        if (type == "extracore" || outbound.isExtraCore()) return AutoSelectorSkip.ExtraCore
+        if (Protocols.isVpnEndpoint(type)) return AutoSelectorSkip.ManagementEndpoint
+        if (type == "extracore") return AutoSelectorSkip.ExtraCore
         // A known type that is still invalid is a row whose stored JSON does not parse.
         if (outbound.invalid) {
-            return if (OutboundFactory.canonicalType(type) in OutboundFactory.ALL_TYPES) AutoSelectorSkip.Malformed
-            else AutoSelectorSkip.Unsupported
+            return if (Protocols.find(type) != null) AutoSelectorSkip.Malformed else AutoSelectorSkip.Unsupported
         }
         if (type == "custom") {
             val custom = outbound as? Custom ?: return AutoSelectorSkip.Missing
@@ -406,35 +438,47 @@ class AutoSelectorPlanner @JvmOverloads constructor(
                 (filters.countries.isNotEmpty() && country !in filters.countries)
             ) return AutoSelectorSkip.CountryFilter
         }
-        return null
+        if (filters.services.isEmpty()) return null
+        return when (ServiceReach.of(JsonInput.parseObject(member.serviceChecks), filters.services)) {
+            ServiceReach.Reached -> null
+            ServiceReach.Missed -> AutoSelectorSkip.ServiceFilter
+            ServiceReach.Unchecked -> AutoSelectorSkip.ServiceUnchecked
+        }
     }
 
-    // eligibleMembers (cpp:200-264), each member against the landing / front proxy of its group; [plan] collects the counters when set.
+    /** One member whose path the build refuses would fail the whole start, and a VPN tunnel cannot go through itself. */
+    private fun pathSkip(member: SelectorMember, group: SelectorGroup): AutoSelectorSkip? {
+        if (member.outbound?.isEndpoint() == true && member.id in surround) return AutoSelectorSkip.Around
+        val problem = surround.problem(member, group) ?: return null
+        return when {
+            problem == HopProblem.TooManySwitches -> AutoSelectorSkip.CoreTransitions
+            member.outbound?.isXrayFullConfig() == true -> AutoSelectorSkip.XrayFullChained
+            problem == HopProblem.DirectNotLast && surround.dialsOn(member, group) -> AutoSelectorSkip.DirectChained
+            else -> AutoSelectorSkip.GroupProxy
+        }
+    }
+
+    // eligibleMembers (cpp:200-264), each member with the path it would get; [plan] collects the counters when set.
     private fun eligibleMembers(
         selectorId: Long, selector: AutoSelector, tracked: Tracked, now: Long, plan: AutoSelectorPlan?,
     ): List<Long> {
         val filters = buildFilters(selector)
         val skips = EnumMap<AutoSelectorSkip, Int>(AutoSelectorSkip::class.java)
         val members = ArrayList<Long>()
-        for (member in tracked.members) {
+        // The hops beside the selector come last and run only for want of others.
+        val (beside, others) = tracked.members.partition { surround.isBeside(it.id) }
+        for (member in others + beside) {
             if (member.id == selectorId) continue
             val group = tracked.groupOf[member.id] ?: continue
             if (plan != null) plan.membersInGroup++
-            val skip = eligibilityOf(member, filters)
+            val skip = eligibilityOf(member, filters) ?: pathSkip(member, group)
+                ?: AutoSelectorSkip.Around.takeIf { members.isNotEmpty() && surround.isBeside(member.id) }
             if (skip != null) {
+                if (skip == AutoSelectorSkip.Around) plan?.carriers?.add(member.id)
                 skips.merge(skip, 1, Int::plus)
                 continue
             }
             val outbound = member.outbound ?: continue
-            if (outbound.isXrayFullConfig()) {
-                if (!xrayFullConfigFitsChain(group.landingProxy, group.frontProxy)) {
-                    skips.merge(AutoSelectorSkip.XrayFullChained, 1, Int::plus)
-                    continue
-                }
-            } else if (coreTransitions(group.landingProxy, outbound, group.frontProxy) > 2) {
-                skips.merge(AutoSelectorSkip.CoreTransitions, 1, Int::plus)
-                continue
-            }
             if (plan != null && selector.prioritized) plan.tiers[member.id] = memberTierOf(outbound, group, filters)
             members.add(member.id)
             if (plan != null && effectiveLatency(member, now) > 0) plan.rankedByTest++
@@ -443,8 +487,8 @@ class AutoSelectorPlanner @JvmOverloads constructor(
         return members
     }
 
-    // orderMembers (cpp:266-296): the persisted pool is the core's ranking prior; newcomers follow by latency, over-cap
-    // then failed members last.
+    // orderMembers (cpp:266-296): the persisted pool is the core's ranking prior; newcomers follow by latency, over-cap,
+    // stalled and failed members last.
     private fun orderMembers(
         members: List<Long>, persistedPool: List<Long>, selector: AutoSelector, tracked: Tracked, now: Long,
     ): List<Long> {
@@ -459,7 +503,8 @@ class AutoSelectorPlanner @JvmOverloads constructor(
         val demotion = ordered.associateWith { id ->
             val latency = effectiveLatency(tracked.byId[id], now)
             when {
-                latency < 0 -> 2
+                latency == LATENCY_STALLED -> 2
+                latency < 0 -> 3
                 overCap(latency, selector) -> 1
                 else -> 0
             }
@@ -515,7 +560,8 @@ class AutoSelectorPlanner @JvmOverloads constructor(
         return ids.sortedWith(byLatency(latency, selector))
     }
 
-    // byLatency (cpp:178-185) as a comparator: qualifying ascending, then untested, then over the cap ascending, then failed.
+    // byLatency (cpp:178-185) as a comparator: qualifying ascending, then untested, then over the cap ascending, then
+    // stalled, then failed.
     private fun byLatency(latency: Map<Long, Int>, selector: AutoSelector): Comparator<Long> {
         return Comparator { left, right ->
             val leftLatency = latency[left] ?: 0
@@ -531,13 +577,14 @@ class AutoSelectorPlanner @JvmOverloads constructor(
     }
 
     companion object {
-        // ProxyEntity.LATENCY_CONNECT_ONLY and LATENCY_INCONCLUSIVE; the outbound layer has no database.
+        // ProxyEntity's codes; the outbound layer has no database.
         private const val LATENCY_CONNECT_ONLY = -2
         private const val LATENCY_INCONCLUSIVE = -3
+        private const val LATENCY_STALLED = -4
 
         /**
          * AutoSelectorResultValiditySecs (cpp:334-337): how long a stored result counts, a success (connect-only
-         * included) for a day, a failure for an hour so it gets retested.
+         * included) for a day, a failure or a stall for an hour so it gets retested.
          */
         @JvmStatic
         fun resultValiditySecs(latency: Int): Long =
@@ -591,27 +638,8 @@ class AutoSelectorPlanner @JvmOverloads constructor(
         private fun latencyRank(latency: Int, selector: AutoSelector): Int = when {
             latency > 0 -> if (overCap(latency, selector)) 2 else 0
             latency == 0 -> 1
-            else -> 3
-        }
-
-        // coreTransitions (cpp:84-98): a chain may hand off sing-box <-> Xray at most twice.
-        private fun coreTransitions(landing: Outbound?, member: Outbound, front: Outbound?): Int {
-            var transitions = 0
-            var inXray = false
-            for (hop in listOf(landing, member, front)) {
-                if (hop == null) continue
-                val xray = hop.isXray()
-                if (xray != inXray) transitions++
-                inXray = xray
-            }
-            return transitions
-        }
-
-        // xrayFullConfigFitsChain (cpp:100-108): chainScanError's rules for a full-config member.
-        private fun xrayFullConfigFitsChain(landing: Outbound?, front: Outbound?): Boolean {
-            if (front != null) return false
-            if (landing == null) return true
-            return !landing.isXray() && !landing.isXrayFullConfig() && !landing.isExtraCore()
+            latency == LATENCY_STALLED -> 3
+            else -> 4
         }
     }
 }

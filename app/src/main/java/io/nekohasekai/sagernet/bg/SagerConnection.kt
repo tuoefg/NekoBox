@@ -13,7 +13,9 @@ import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback
 import io.nekohasekai.sagernet.aidl.SpeedDisplayData
 import io.nekohasekai.sagernet.aidl.TrafficDataBatch
 import io.nekohasekai.sagernet.bg.autoselector.AutoSelectorClient
+import io.nekohasekai.sagernet.bg.autoselector.AutoSelectorReport
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
 
@@ -27,6 +29,7 @@ class SagerConnection(
             get() = when (DataStore.serviceMode) {
                 Key.MODE_PROXY -> ProxyService::class
                 Key.MODE_VPN -> VpnService::class
+                Key.MODE_ROOT -> RootTunService::class
                 else -> throw UnknownError()
             }.java
 
@@ -34,7 +37,6 @@ class SagerConnection(
         const val CONNECTION_ID_TILE = 1
         const val CONNECTION_ID_MAIN_ACTIVITY_FOREGROUND = 2
         const val CONNECTION_ID_MAIN_ACTIVITY_BACKGROUND = 3
-        const val CONNECTION_ID_RESTART_BG = 4
         const val CONNECTION_ID_AUTO_SELECTOR = 5
         const val CONNECTION_ID_VPN_AUTH = 6
 
@@ -47,9 +49,6 @@ class SagerConnection(
         fun cbSpeedUpdate(stats: SpeedDisplayData) {}
         suspend fun cbTrafficUpdate(data: TrafficDataBatch) {}
         fun cbSelectorUpdate(id: Long) {}
-
-        /** The auto-selector status changed; [AutoSelectorClient] already holds it. */
-        fun cbAutoSelectorUpdate(json: String) {}
 
         /** The VPN sign-in state changed; [VpnAuthClient] already holds it. */
         fun cbVpnAuthUpdate() {}
@@ -66,6 +65,10 @@ class SagerConnection(
     }
 
     private var connectionActive = false
+    private var boundClass: Class<*>? = null
+
+    /** The always-on VPN changed the mode in the :bg process, and this still watches the old mode's service. */
+    val outdated get() = boundClass != serviceClass
     private var callbackRegistered = false
     private var callback: Callback? = null
     private val serviceCallback = object : ISagerNetServiceCallback.Stub() {
@@ -77,6 +80,8 @@ class SagerConnection(
             val callback = callback ?: return
             runOnMainDispatcher {
                 callback.stateChanged(s, profileName, msg)
+                // Connects again, now to the service of the mode that replaced this one's.
+                if (connectionActive && outdated) callback.onBinderDied()
             }
         }
 
@@ -101,16 +106,10 @@ class SagerConnection(
             }
         }
 
-        override fun cbAutoSelectorUpdate(json: String?) {
-            AutoSelectorClient.update(json)
-            val callback = callback ?: return
-            runOnMainDispatcher {
-                callback.cbAutoSelectorUpdate(json.orEmpty())
-            }
-        }
+        override fun cbAutoSelectorUpdate(report: AutoSelectorReport) = AutoSelectorClient.update(report)
 
-        override fun cbVpnAuthUpdate(json: String?) {
-            VpnAuthClient.update(json)
+        override fun cbVpnAuthUpdate(state: VpnAuthState) {
+            VpnAuthClient.update(state)
             val callback = callback ?: return
             runOnMainDispatcher {
                 callback.cbVpnAuthUpdate()
@@ -141,11 +140,13 @@ class SagerConnection(
             check(!callbackRegistered)
             service.registerCallback(serviceCallback, connectionId)
             callbackRegistered = true
+            // :bg knows it from the service itself, which may be one of another mode.
+            if (!app.isBgProcess) DataStore.serviceState = BaseService.State.values()[service.state]
         } catch (e: RemoteException) {
             e.printStackTrace()
         }
         runOnDefaultDispatcher {
-            runCatching { service.autoSelectorStatus(false) }.onSuccess(AutoSelectorClient::update)
+            runCatching { service.autoSelectors() }.onSuccess(AutoSelectorClient::update)
             runCatching { service.vpnAuthState() }.onSuccess {
                 VpnAuthClient.update(it)
                 callback?.also { callback -> runOnMainDispatcher { callback.cbVpnAuthUpdate() } }
@@ -168,9 +169,8 @@ class SagerConnection(
         callbackRegistered = false
         AutoSelectorClient.reset()
         VpnAuthClient.reset()
-        if (!restartingApp) {
-            callback?.also { runOnMainDispatcher { it.onBinderDied() } }
-        }
+        // Not after a disconnect meanwhile: the callback connects again.
+        if (!restartingApp) runOnMainDispatcher { callback?.onBinderDied() }
     }
 
     private fun unregisterCallback() {
@@ -187,7 +187,7 @@ class SagerConnection(
         connectionActive = true
         check(this.callback == null)
         this.callback = callback
-        val intent = Intent(context, serviceClass).setAction(Action.SERVICE)
+        val intent = Intent(context, serviceClass.also { boundClass = it }).setAction(Action.SERVICE)
         context.bindService(intent, this, Context.BIND_AUTO_CREATE)
     }
 

@@ -1,0 +1,115 @@
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <EditTextPreference
+        app:icon="@drawable/ic_social_emoji_symbols"
+        app:key="name"
+        app:title="@string/profile_name"
+        app:useSimpleSummaryProvider="true" />
+
+    <PreferenceCategory
+        app:title="@string/proxy_cat">
+        <EditTextPreference
+            app:icon="@drawable/ic_hardware_router"
+            app:key="server"
+            app:title="@string/server_address"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_maps_directions_boat"
+            app:key="serverPort"
+            app:title="@string/server_port"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_domain_24"
+            app:key="host"
+            app:title="@string/transport_host" />
+        <SwitchPreference
+            app:icon="@drawable/ic_baseline_filter_list_24"
+            app:key="only_advertised_routes"
+            app:title="@string/vpn_only_advertised_routes" />
+        <moe.matsuri.nb4a.ui.SimpleMenuPreference
+            app:icon="@drawable/ic_action_dns"
+            app:key="tunnel_dns"
+            app:title="@string/vpn_tunnel_dns"
+            app:entries="@array/vpn_tunnel_dns_entry"
+            app:entryValues="@array/vpn_tunnel_dns_value"
+            app:defaultValue="prefer"
+            app:useSimpleSummaryProvider="true" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:title="@string/cag_authentication">
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_person_24"
+            app:key="username"
+            app:title="@string/username"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_settings_password"
+            app:key="password"
+            app:title="@string/password"
+            app:dialogLayout="@layout/layout_password_dialog" />
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_vpn_key_24"
+            app:key="client_certificate"
+            app:title="@string/client_certificate"
+            app:dialogMessage="@string/certificate_pem_hint"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_vpn_key_24"
+            app:key="client_key"
+            app:title="@string/client_key"
+            app:dialogMessage="@string/certificate_pem_hint"
+            app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_person_24"
+            app:key="identity"
+            app:title="@string/ikev2_eap_identity" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:order="100"
+        app:title="@string/cag_advanced">
+        <EditTextPreference
+            app:icon="@drawable/baseline_public_24"
+            app:key="mtu"
+            app:title="@string/mtu" />
+        <SwitchPreference
+            app:icon="@drawable/ic_notification_enhanced_encryption"
+            app:key="mppe"
+            app:title="@string/sstp_mppe" />
+        <MultiSelectListPreference
+            app:icon="@drawable/ic_baseline_layers_24"
+            app:key="auth_methods"
+            app:title="@string/sstp_auth_methods"
+            app:entries="@array/sstp_auth_method_entry"
+            app:entryValues="@array/sstp_auth_method_value" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:order="101"
+        app:title="@string/sstp_inner_tls">
+        <EditTextPreference
+            app:icon="@drawable/ic_action_copyright"
+            app:key="eap_server_name"
+            app:title="@string/ikev2_eap_server_name" />
+        <EditTextPreference
+            app:icon="@drawable/ic_baseline_vpn_key_24"
+            app:key="eap_certificate"
+            app:title="@string/ikev2_eap_ca_certificate"
+            app:dialogMessage="@string/certificate_pem_hint"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreference
+            app:icon="@drawable/ic_notification_enhanced_encryption"
+            app:key="eap_insecure"
+            app:title="@string/allow_insecure"
+            app:summary="@string/allow_insecure_sum" />
+    </PreferenceCategory>
+
+    <moe.matsuri.nb4a.ui.EditConfigPreference
+        app:icon="@drawable/ic_baseline_layers_24"
+        app:key="serverRawJson"
+        app:order="102"
+        app:summary="@string/raw_json_summary"
+        app:title="@string/raw_json" />
+
+</PreferenceScreen>

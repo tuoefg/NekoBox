@@ -12,8 +12,9 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.annotation.AttrRes
-import androidx.annotation.ColorRes
+import androidx.annotation.ColorInt
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
@@ -25,15 +26,12 @@ import io.nekohasekai.sagernet.BuildConfig
 import io.nekohasekai.sagernet.R
 import com.google.android.material.snackbar.Snackbar
 import io.nekohasekai.sagernet.SagerNet
-import io.nekohasekai.sagernet.aidl.ISagerNetService
-import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.bg.SagerConnection
-import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.ui.MainActivity
 import io.nekohasekai.sagernet.ui.MessageStore
+import io.nekohasekai.sagernet.ui.ReloadHint
 import io.nekohasekai.sagernet.ui.ThemedActivity
 import kotlinx.coroutines.CancellableContinuation
-import kotlinx.coroutines.delay
 
 inline fun <T> Iterable<T>.forEachTry(action: (T) -> Unit) {
     var result: Exception? = null
@@ -74,7 +72,8 @@ fun View.crossFadeFrom(other: View) {
     if (isVisible && other.isGone) return
     alpha = 0F
     visibility = View.VISIBLE
-    animate().alpha(1F).duration = shortAnimTime
+    // The animator keeps the listener of an earlier fade-out, which would hide this view again.
+    animate().setListener(null).alpha(1F).duration = shortAnimTime
     other.animate().alpha(0F).setListener(object : AnimatorListenerAdapter() {
         override fun onAnimationEnd(animation: Animator) {
             other.visibility = View.GONE
@@ -87,7 +86,7 @@ fun View.crossFadeFrom(other: View) {
  * The message host in three steps: the fragment's activity, the foreground activity recorded by
  * MessageStore, then that window's decor view; a detached or destroyed host never crashes requireActivity().
  */
-fun Fragment.snackbar(textId: Int) = snackbar(getString(textId))
+fun Fragment.snackbar(textId: Int) = snackbar((context ?: app).getString(textId))
 
 fun Fragment.snackbar(text: CharSequence): Snackbar {
     // 1. the fragment's activity (MainActivity or a settings screen over it)
@@ -99,7 +98,7 @@ fun Fragment.snackbar(text: CharSequence): Snackbar {
         }
     }
     // 2. the foreground activity recorded by MessageStore
-    (MessageStore.getCurrentActivity() as? MainActivity)?.takeIf { it.window != null }
+    MessageStore.getCurrentActivity()?.takeIf { it.window != null }
         ?.let { host ->
             try {
                 return host.snackbar(text)
@@ -123,7 +122,7 @@ fun Fragment.snackbar(text: CharSequence): Snackbar {
 
 /** [snackbar] with a Toast fallback when no host is usable; never throws. */
 fun Fragment.safeSnackbar(text: CharSequence) {
-    val host = activity as? ThemedActivity ?: MessageStore.getCurrentActivity() as? MainActivity
+    val host = activity as? ThemedActivity ?: MessageStore.getCurrentActivity()
     if (host != null && host.window != null) {
         try {
             host.snackbar(text).show()
@@ -148,65 +147,25 @@ fun ThemedActivity.startFilesForResult(
 
 fun Fragment.startFilesForResult(
     launcher: ActivityResultLauncher<String>, input: String
-) {
-    try {
-        return launcher.launch(input)
-    } catch (_: ActivityNotFoundException) {
-    } catch (_: SecurityException) {
-    }
-    (requireActivity() as ThemedActivity).snackbar(getString(R.string.file_manager_missing)).show()
-}
+) = (requireActivity() as ThemedActivity).startFilesForResult(launcher, input)
 
-fun Fragment.needReload() {
-    if (DataStore.serviceState.started) {
-        snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-            SagerNet.reloadService()
-        }.show()
-    }
-}
+fun needReload() = ReloadHint.raise()
 
-fun ThemedActivity.needReload() {
-    if (DataStore.serviceState.started) {
-        snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-            SagerNet.reloadService()
-        }.show()
-    }
-}
-
-fun Fragment.needRestart() {
-    snackbar(R.string.need_restart).setAction(R.string.apply) {
-        triggerFullRestart(requireContext())
-    }.show()
-}
-
-fun triggerFullRestart(ctx: Context) {
+/** [whileStopped] runs once the :bg process has ended. */
+fun triggerFullRestart(ctx: Context, whileStopped: () -> Unit = {}) {
     runOnDefaultDispatcher {
-        SagerNet.stopService()
-        delay(500)
+        SagerNet.stopServiceAndWait()
         SagerConnection.restartingApp = true
-        val connection = SagerConnection(SagerConnection.CONNECTION_ID_RESTART_BG)
-        connection.connect(ctx, RestartCallback {
-            ProcessPhoenix.triggerRebirth(ctx, Intent(ctx, MainActivity::class.java))
-        })
+        SagerNet.endBackgroundProcess()
+        whileStopped()
+        ProcessPhoenix.triggerRebirth(ctx, Intent(ctx, MainActivity::class.java))
     }
 }
 
-private class RestartCallback(val callback: () -> Unit) : SagerConnection.Callback {
-    override fun stateChanged(
-        state: BaseService.State,
-        profileName: String?,
-        msg: String?
-    ) {
-    }
-
-    override fun onServiceConnected(service: ISagerNetService) {
-        callback()
-    }
-}
-
-fun Context.getColour(@ColorRes colorRes: Int): Int {
-    return ContextCompat.getColor(this, colorRes)
-}
+/** [surface] tinted for a row picked in a multi-selection. */
+@ColorInt
+fun Context.pickedSurface(@ColorInt surface: Int): Int =
+    ColorUtils.compositeColors(ColorUtils.setAlphaComponent(getColorAttr(R.attr.colorAccent), 48), surface)
 
 fun Context.getColorAttr(@AttrRes resId: Int): Int {
     // Transparent when the attribute is missing or unresolvable, instead of crashing

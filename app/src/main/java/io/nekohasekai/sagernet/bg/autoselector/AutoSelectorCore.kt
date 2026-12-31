@@ -4,56 +4,34 @@ import io.throneproj.mobile.Instance
 import io.throneproj.mobile.AutoSelectorStatus as CoreStatus
 
 /**
- * The running core's auto-selector [groupTag] (the desktop's QueryAutoSelectors / AutoSelectorAction RPC,
+ * The auto-selectors of the running core (the desktop's QueryAutoSelectors / AutoSelectorAction RPC,
  * core/mobile/autoselector.go). Every call blocks: run it off the main thread.
  */
-class AutoSelectorCore(val box: Instance, private val groupTag: String) {
+class AutoSelectorCore(val box: Instance) {
 
-    /** The group's state now, null when the core does not run it. */
-    fun sample(): Sample? {
-        val statuses = box.queryAutoSelectors() ?: return null
+    /** The state of every group now, by its tag. */
+    fun samples(): Map<String, Sample> {
+        val samples = HashMap<String, Sample>()
+        val statuses = box.queryAutoSelectors() ?: return samples
         while (statuses.hasNext()) {
             val status = statuses.next() ?: continue
-            if (status.tag == groupTag) return status.toSample()
+            samples[status.tag] = status.toSample()
         }
-        return null
+        return samples
     }
 
     /** Pins [memberTag], "" hands the group back to automatic selection; throws the core's error. */
-    fun select(memberTag: String) = box.autoSelectorAction(groupTag, "select", memberTag)
+    fun select(groupTag: String, memberTag: String) = box.autoSelectorAction(groupTag, "select", memberTag)
 
-    /** Re-probes every member now, in the background; throws the core's error. */
-    fun recheck() = box.autoSelectorAction(groupTag, "recheck", "")
+    /** Re-probes the members now, in the background; throws the core's error. */
+    fun recheck(groupTag: String) = box.autoSelectorAction(groupTag, "recheck", "")
 
-    /** One status read in member tags; the runtime maps the tags to profiles. */
+    /** One reading: the core's part of [status], its members in rank order by tag (id and name unset). */
     class Sample(
-        /** starting | probing | ready | suspended. */
-        val phase: String,
+        val status: AutoSelectorStatus,
         val selectedTag: String,
         /** "" = automatic; differs from [selectedTag] while the pinned member is not healthy. */
         val pinnedTag: String,
-        val lastSwitchMs: Long,
-        val lastSwitchReason: String,
-        val suspended: Boolean,
-        val membersProbed: Int,
-        val membersAlive: Int,
-        val membersQualified: Int,
-        val membersCooldown: Int,
-        val probesInFlight: Int,
-        val roundsCompleted: Int,
-        val lastRoundMs: Long,
-        val nextRoundMs: Long,
-        val balance: Boolean,
-        /** latency | priority. */
-        val strategy: String,
-        /** Priority strategy: what a recovered higher-tier member must pass before the group moves back up to it. */
-        val failbackChecks: Int,
-        val failbackDelayMs: Long,
-        /** Passive scoring is on; [sitesRemembered] counts sites holding a member that answered them. */
-        val passive: Boolean,
-        val sitesRemembered: Int,
-        /** In rank order, by tag (id and name unset). */
-        val members: List<AutoSelectorStatus.Member>,
     )
 
     private fun CoreStatus.toSample(): Sample {
@@ -96,10 +74,8 @@ class AutoSelectorCore(val box: Instance, private val groupTag: String) {
                 )
             )
         }
-        return Sample(
-            phase = phase,
-            selectedTag = selected,
-            pinnedTag = pinned,
+        val status = AutoSelectorStatus(
+            corePhase = phase,
             lastSwitchMs = lastSwitchMs,
             lastSwitchReason = lastSwitchReason,
             suspended = suspended,
@@ -115,9 +91,13 @@ class AutoSelectorCore(val box: Instance, private val groupTag: String) {
             strategy = strategy,
             failbackChecks = failbackChecks,
             failbackDelayMs = failbackDelayMs,
+            selectedPriority = list.firstOrNull { it.selected }?.priority ?: -1,
+            membersSuspect = list.count { it.isSuspect },
+            membersStalled = list.count { it.isStalled },
             passive = passive,
             sitesRemembered = sitesRemembered,
             members = list,
         )
+        return Sample(status, selected, pinned)
     }
 }

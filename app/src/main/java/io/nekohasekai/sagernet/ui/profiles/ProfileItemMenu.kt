@@ -1,58 +1,60 @@
 package io.nekohasekai.sagernet.ui.profiles
 
+import android.os.Bundle
+import android.view.MenuItem
 import android.view.View
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.ActivityResultLauncher
 import io.nekohasekai.sagernet.ui.SaveDocument
 import androidx.appcompat.widget.PopupMenu
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.bg.test.TestSpec
-import io.nekohasekai.sagernet.database.DataStore
-import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.ProxyEntity
-import io.nekohasekai.sagernet.database.ProxyGroup
-import io.nekohasekai.sagernet.group.SubscriptionClient
+import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.ktx.Logs
+import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.confirmAction
 import io.nekohasekai.sagernet.ktx.isIpAddress
-import io.nekohasekai.sagernet.ktx.needReload
+import io.nekohasekai.sagernet.ktx.openForWrite
 import io.nekohasekai.sagernet.ktx.readableMessage
-import io.nekohasekai.sagernet.ktx.showAllowingStateLoss
 import io.nekohasekai.sagernet.ktx.snackbar
 import io.nekohasekai.sagernet.ktx.startFilesForResult
+import io.nekohasekai.sagernet.outbound.types.WireGuard
 import io.nekohasekai.sagernet.scan.ScanProfiles
 import io.nekohasekai.sagernet.ui.ConfigurationFragment
-import io.nekohasekai.sagernet.ui.MainActivity
+import io.nekohasekai.sagernet.ui.confirmDeleteProfiles
 import io.nekohasekai.sagernet.ui.profile.ProfileConfigExport
-import io.nekohasekai.sagernet.ui.profile.ProfileSettingsActivity
 import io.nekohasekai.sagernet.ui.profile.profileSettingsIntent
 import io.nekohasekai.sagernet.ui.scan.ScanClient
 import io.nekohasekai.sagernet.ui.scan.WarpFinderActivity
 import io.nekohasekai.sagernet.ui.test.ServiceCheckDialog
-import io.nekohasekai.sagernet.widget.QRCodeDialog
+import io.nekohasekai.sagernet.widget.showQr
 
 /** The actions of one profile row: edit, share, the ⋮ menu (tests, resolve, clearing results / traffic, move up/down on TV, delete). */
 class ProfileItemMenu(private val host: ConfigurationFragment) {
 
-    private val exportConfig = host.registerForActivityResult(
-        SaveDocument("application/json")
+    private val saveConfig = saver("application/json", ProfileConfigExport::export)
+
+    // No extension belongs to this type, so the picker leaves the name as it is.
+    private val saveConf = saver("application/octet-stream", ProfileConfigExport::exportConf)
+
+    private fun saver(mime: String, export: (ProxyEntity) -> Pair<String, String>) = host.registerForActivityResult(
+        SaveDocument(mime)
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        val resolver = host.requireContext().contentResolver
+        val profileId = host.requireArguments().getLong(ARG_EXPORT_PROFILE)
         host.launchIo {
             try {
-                resolver.openOutputStream(uri)!!.bufferedWriter().use { it.write(DataStore.serverConfig) }
+                val profile = SagerDatabase.proxyDao.getById(profileId) ?: error(app.getString(R.string.autosel_note_missing))
+                val config = export(profile).first
+                uri.openForWrite().bufferedWriter().use { it.write(config) }
                 host.onUi { snackbar(R.string.action_export_msg).show() }
             } catch (e: Exception) {
                 Logs.w(e)
                 host.onUi { snackbar(e.readableMessage).show() }
             }
         }
-    }
-
-    private val editor = host.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.data?.getBooleanExtra(ProfileSettingsActivity.EXTRA_RESTART_NEEDED, false) == true) host.needReload()
     }
 
     // MainWindow::applyFoundWarpEndpoint
@@ -64,9 +66,9 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
         }
     }
 
-    fun edit(profile: ProxyEntity, group: ProxyGroup?) {
+    fun edit(profile: ProxyEntity) {
         val context = host.context ?: return
-        editor.launch(profile.profileSettingsIntent(context, group?.isSubscription == true))
+        host.startActivity(profile.profileSettingsIntent(context))
     }
 
     internal fun showMenu(anchor: View, profile: ProxyEntity, adapter: ProfileListAdapter) {
@@ -101,7 +103,7 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
         menu.findItem(R.id.action_clear_traffic_statistics).isVisible = profile.tx != 0L || profile.rx != 0L
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                R.id.action_edit -> edit(profile, adapter.group)
+                R.id.action_edit -> edit(profile)
                 R.id.action_share -> showShare(anchor, profile)
                 R.id.action_find_warp_endpoint -> findWarpEndpoint(profile)
                 R.id.action_test_url -> test(profile, TestSpec.KIND_URL)
@@ -111,12 +113,12 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
                 R.id.action_test_compound -> ProfileTests.startCompoundProfiles(host, listOf(profile.id), profile.groupId)
                 R.id.action_service_results -> showServiceResults(profile)
                 R.id.action_pin ->setPinned(host, profile.groupId, listOf(profile.id), !pinned)
-                R.id.action_resolve_domain -> resolve(profile)
-                R.id.action_clear_test_results -> clearTestResults(profile)
-                R.id.action_clear_traffic_statistics -> clearTraffic(profile, adapter)
+                R.id.action_resolve_domain -> GroupActions.resolve(host, profile.groupId, listOf(profile.id))
+                R.id.action_clear_test_results -> GroupActions.clearResults(host, profile.groupId, listOf(profile.id))
+                R.id.action_clear_traffic_statistics -> GroupActions.clearTraffic(host, profile.groupId, listOf(profile.id))
                 R.id.action_move_up -> move(profile, -1, adapter)
                 R.id.action_move_down -> move(profile, 1, adapter)
-                R.id.action_delete -> delete(profile, adapter)
+                R.id.action_delete -> host.requireActivity().confirmDeleteProfiles(listOf(profile.id)) { adapter.removeWithUndo(profile) }
                 else -> return@setOnMenuItemClickListener false
             }
             true
@@ -149,36 +151,6 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
         }
     }
 
-    /** on_menu_resolve_selected_triggered for one profile: no confirmation, like the desktop. */
-    private fun resolve(profile: ProxyEntity) {
-        host.launchIo {
-            val report = SubscriptionClient.resolveProfiles(profile.groupId, listOf(profile.id))
-            if (report.isNotBlank()) host.onUi { snackbar(report).show() }
-        }
-    }
-
-    /** One profile's share of the group actions, without their confirmation (like resolve). */
-    private fun clearTestResults(profile: ProxyEntity) {
-        host.launchIo {
-            ProfileManager.clearTestResults(listOf(profile.id))
-            GroupRepo.postReload(profile.groupId)
-        }
-    }
-
-    private fun clearTraffic(profile: ProxyEntity, adapter: ProfileListAdapter) {
-        val service = (host.activity as? MainActivity)?.connection?.service
-        val ids = longArrayOf(profile.id)
-        adapter.clearTraffic(profile.id)
-        host.launchIo {
-            try {
-                service?.resetTraffic(ids)
-            } catch (e: Exception) {
-                Logs.w(e)
-            }
-            ProfileManager.resetTraffic(ids)
-        }
-    }
-
     /**
      * One step in the stored order (the D-pad alternative to dragging), never across the pinned edge. Like a drop, a
      * step among the unpinned rows of a sorted group asks first: it replaces the order saved when the sort started.
@@ -195,20 +167,9 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
         ) { swap() }
     }
 
-    private fun delete(profile: ProxyEntity, adapter: ProfileListAdapter) {
-        if (DataStore.skipDeleteConfirmation) {
-            adapter.removeWithUndo(profile)
-            return
-        }
-        val context = host.requireContext()
-        context.confirmAction(
-            context.resources.getQuantityString(R.plurals.confirm_remove_profiles, 1, 1),
-            profile.displayName(),
-            R.string.delete,
-        ) { adapter.removeWithUndo(profile) }
-    }
-
     companion object {
+        private const val ARG_EXPORT_PROFILE = "export_profile"
+
         /** on_menu_pin_triggered: pins [ids] at the end of the pinned block, or unpins them under the kept sort. */
         fun setPinned(host: ConfigurationFragment, groupId: Long, ids: List<Long>, pin: Boolean) {
             host.launchIo {
@@ -230,6 +191,7 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
             popup.menu.findItem(R.id.action_group_qr).subMenu?.removeItem(R.id.action_standard_qr)
             popup.menu.removeItem(R.id.action_standard_clipboard)
         }
+        showConfExport(popup.menu.findItem(R.id.action_group_conf), profile)
         popup.setOnMenuItemClickListener { item ->
             try {
                 when (item.itemId) {
@@ -239,6 +201,8 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
                     R.id.action_universal_clipboard -> copy(profile.exportJsonLink())
                     R.id.action_config_export_clipboard -> exportConfiguration(profile, toFile = false)
                     R.id.action_config_export_file -> exportConfiguration(profile, toFile = true)
+                    R.id.action_conf_export_clipboard -> exportConfiguration(profile, toFile = false, conf = true)
+                    R.id.action_conf_export_file -> exportConfiguration(profile, toFile = true, conf = true)
                     else -> return@setOnMenuItemClickListener false
                 }
             } catch (e: Exception) {
@@ -250,41 +214,52 @@ class ProfileItemMenu(private val host: ConfigurationFragment) {
         popup.show()
     }
 
+    /** The .conf export of a WireGuard [profile], named after the apps that read it; hidden for the other types. */
+    fun showConfExport(item: MenuItem, profile: ProxyEntity?) {
+        val wireguard = profile?.outbound as? WireGuard
+        item.isVisible = wireguard != null
+        if (wireguard != null) item.title = app.getString(R.string.export_conf, if (wireguard.enable_amnezia) "AmneziaWG" else "WireGuard")
+    }
+
     /**
-     * Export configuration: the config is built off the main thread, then copied or, through the DataStore, written
-     * to the file the user picks. A text too large for the clipboard offers the file instead.
+     * Export configuration, or with [conf] the .conf file of a WireGuard profile: the text is built off the main
+     * thread, then copied or, built again, written to the file the user picks. A text too large for the clipboard
+     * offers the file instead.
      */
-    fun exportConfiguration(profile: ProxyEntity, toFile: Boolean) {
+    fun exportConfiguration(profile: ProxyEntity, toFile: Boolean, conf: Boolean = false) {
         // A copy parses its own outbound, so the row's cached one is only ever touched on the main thread.
         val entity = profile.copy()
         host.launchIo {
             val (config, fileName) = try {
-                ProfileConfigExport.export(entity)
+                if (conf) ProfileConfigExport.exportConf(entity) else ProfileConfigExport.export(entity)
             } catch (e: Exception) {
                 Logs.w(e)
                 host.onUi { snackbar(e.readableMessage).show() }
                 return@launchIo
             }
-            if (toFile) return@launchIo saveToFile(config, fileName)
+            val saver = if (conf) saveConf else saveConfig
+            if (toFile) return@launchIo host.onUi { saveToFile(saver, entity.id, fileName) }
             host.onUi {
                 if (SagerNet.trySetPrimaryClip(config)) {
                     snackbar(R.string.action_export_msg).show()
                 } else {
                     snackbar(R.string.action_export_err)
-                        .setAction(R.string.action_export_file) { launchIo { saveToFile(config, fileName) } }
+                        .setAction(R.string.action_export_file) { saveToFile(saver, entity.id, fileName) }
                         .show()
                 }
             }
         }
     }
 
-    private suspend fun saveToFile(config: String, fileName: String) {
-        DataStore.serverConfig = config
-        host.onUi { startFilesForResult(exportConfig, fileName) }
+    private fun saveToFile(saver: ActivityResultLauncher<String>, profileId: Long, fileName: String) {
+        if (host.isStateSaved) return
+        // As an argument, because Android can end the app behind the file picker.
+        host.arguments = (host.arguments ?: Bundle()).apply { putLong(ARG_EXPORT_PROFILE, profileId) }
+        host.startFilesForResult(saver, fileName)
     }
 
     private fun showCode(link: String, name: String) {
-        QRCodeDialog(link, name).showAllowingStateLoss(host.parentFragmentManager)
+        host.showQr(link, name) { copy(link) }
     }
 
     private fun copy(text: String) {

@@ -25,16 +25,17 @@ import io.nekohasekai.sagernet.database.SettingsRegistry
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.ktx.alert
 import io.nekohasekai.sagernet.ktx.getColorAttr
+import io.nekohasekai.sagernet.ktx.pickedSurface
 import io.nekohasekai.sagernet.ktx.tryToShow
 import io.nekohasekai.sagernet.ui.test.LatencyColors
 import io.nekohasekai.sagernet.ui.test.RowPhase
 import io.nekohasekai.sagernet.ui.test.ServiceCheckDialog
 import io.nekohasekai.sagernet.ui.test.ServiceResults
+import io.nekohasekai.sagernet.ui.test.TestFormat
 import moe.matsuri.nb4a.Protocols
 import moe.matsuri.nb4a.Protocols.getProtocolColor
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.util.Locale
 
 /**
  * The texts of one card, computed apart from the views. The result line ([ResultLineLayout]) starts with the latency,
@@ -104,9 +105,8 @@ internal class RowContent(
             val country = profile.testCountry.orEmpty()
             val ip = profile.ipOut.orEmpty()
             if (columns and ProxyGroup.VisibleColumns.EXIT_IP != 0 && (country.isNotEmpty() || ip.isNotEmpty())) {
-                val code = country.length == 2 && country.all { it in 'A'..'Z' || it in 'a'..'z' }
-                val flag = if (code) ProxyEntity.countryFlag(country) else country
-                val spokenCountry = if (code) countryName(country) else country
+                val flag = TestFormat.flag(country).ifEmpty { country }
+                val spokenCountry = TestFormat.countryName(country)
                 if (brief) {
                     if (flag.isNotEmpty()) items += Item(flag, null, spokenCountry, ltr = true)
                 } else {
@@ -139,8 +139,12 @@ internal class RowContent(
             }
 
             val error = if (phase == null) profile.testError?.takeIf { it.isNotBlank() } else null
-            val unknown = phase == null && columns and ProxyGroup.VisibleColumns.LATENCY != 0 &&
-                profile.latency == ProxyEntity.LATENCY_INCONCLUSIVE
+            val hint = when {
+                phase != null || columns and ProxyGroup.VisibleColumns.LATENCY == 0 -> 0
+                profile.latency == ProxyEntity.LATENCY_INCONCLUSIVE -> R.string.test_unknown_hint
+                profile.latency == ProxyEntity.LATENCY_STALLED -> R.string.test_stalls_hint
+                else -> 0
+            }
             // ProfilesTableModel ServiceItemsRole: the stored check's icons, as the group shows them
             val checks = if (brief || !adapter.showServices) {
                 emptyList<ServiceResults.Check>()
@@ -160,27 +164,22 @@ internal class RowContent(
                 trafficDescription = if (showTraffic) context.getString(R.string.profile_row_traffic, up, down) else null,
                 address = address,
                 error = error,
-                detail = error ?: if (unknown) context.getString(R.string.test_unknown_hint) else null,
+                detail = error ?: if (hint != 0) context.getString(hint) else null,
                 brief = brief,
             )
         }
 
         /**
-         * Profile::DisplayLatency in the latency colour: "135 ms", or the verdict of a failed, connect-only or
-         * no-network test; null while untested.
+         * Profile::DisplayLatency in the latency colour: "135 ms", or the verdict of a failed, connect-only, stalled
+         * or no-network test; null while untested.
          */
         private fun latency(context: Context, profile: ProxyEntity, colors: LatencyColors): Item? {
             val latency = profile.latency
+            if (latency == 0) return null
             val color = colors.of(latency)
-            val verdict = when {
-                latency == ProxyEntity.LATENCY_CONNECT_ONLY -> R.string.test_connect_ok
-                latency == ProxyEntity.LATENCY_INCONCLUSIVE -> R.string.test_unknown
-                latency < 0 -> R.string.unavailable
-                latency > 0 -> return Item("$latency${NBSP}ms", color, "$latency ms", ltr = true)
-                else -> return null
-            }
-            val text = context.getString(verdict)
-            return Item(text, color, text, ltr = false)
+            if (latency > 0) return Item("$latency${NBSP}ms", color, "$latency ms", ltr = true)
+            val verdict = TestFormat.latency(context, latency)
+            return Item(verdict, color, verdict, ltr = false)
         }
 
         /**
@@ -216,10 +215,6 @@ internal class RowContent(
             ).joinToString(", ")
             return Item(text, color, spoken, ltr = true)
         }
-
-        private fun countryName(code: String): String =
-            runCatching { Locale.Builder().setRegion(code.uppercase(Locale.ROOT)).build().displayCountry }
-                .getOrNull()?.takeIf { it.isNotEmpty() } ?: code
     }
 }
 
@@ -305,7 +300,7 @@ internal class ProfileRowHolder(view: View, private val adapter: ProfileListAdap
             profile != null && adapter.host?.onRowLongClick(this, profile, v.isInTouchMode) == true
         }
         editButton.setOnClickListener {
-            boundProfile?.let { adapter.host?.itemMenu?.edit(it, adapter.group) }
+            boundProfile?.let { adapter.host?.itemMenu?.edit(it) }
         }
         shareButton.setOnClickListener { button ->
             boundProfile?.let { adapter.host?.itemMenu?.showShare(button, it) }
@@ -313,18 +308,15 @@ internal class ProfileRowHolder(view: View, private val adapter: ProfileListAdap
         moreButton.setOnClickListener { button ->
             boundProfile?.let { adapter.host?.itemMenu?.showMenu(button, it, adapter) }
         }
-        val showError = View.OnClickListener {
+        // Only the result opens the error; the error line and exit IP select the profile like the rest of the card.
+        result.setOnClickListener {
             detail?.let { text -> it.context.alert(text).tryToShow() }
         }
-        result.setOnClickListener(showError)
-        exitIp.setOnClickListener(showError)
         services.setOnClickListener {
             val profile = boundProfile ?: return@setOnClickListener
             ServiceCheckDialog.show(it.context, profile.displayName(), profile.serviceChecks)
         }
-        error.setOnClickListener(showError)
         result.isFocusable = false
-        exitIp.isFocusable = false
         services.isFocusable = false
         view.findViewById<ImageView>(R.id.shareIcon).setColorFilter(Color.GRAY)
     }
@@ -368,11 +360,8 @@ internal class ProfileRowHolder(view: View, private val adapter: ProfileListAdap
         error.maxLines = if (adapter.isCompact) 1 else 2
         error.isVisible = content.error != null && !content.brief
         detail = content.detail
-        val failed = content.error != null
         result.isClickable = content.detail != null
-        exitIp.isClickable = failed
         services.isClickable = content.services.isNotEmpty()
-        error.isClickable = failed
         contentBound = true
         boundTx = profile.tx
         boundRx = profile.rx
@@ -435,11 +424,7 @@ internal class ProfileRowHolder(view: View, private val adapter: ProfileListAdap
                 val primary = context.getColorAttr(R.attr.selectedColorPrimary)
                 background = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(primary, 20), background)
             }
-            if (checked) {
-                val accent = context.getColorAttr(R.attr.colorAccent)
-                background = ColorUtils.compositeColors(ColorUtils.setAlphaComponent(accent, 48), background)
-            }
-            return background
+            return if (checked) context.pickedSurface(background) else background
         }
 
         /**

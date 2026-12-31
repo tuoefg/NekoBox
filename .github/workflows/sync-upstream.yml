@@ -1,6 +1,6 @@
 name: Sync Upstream
 
-# 只在手动点击 "Run workflow" 时执行：同步上游 → 合并进 main。
+# 只在手动点击 "Run workflow" 时执行：同步上游 dev 分支 → 合并进 main。
 # 已取消每日定时同步，也不再自动升版本号、自动打 tag、自动发版。
 # 需要发版时单独手动运行 Release workflow。
 on:
@@ -24,12 +24,12 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/throneproj/ThroneForAndroid.git
-          git fetch upstream main
+          git fetch upstream dev
 
       - name: Check upstream commits
         id: check
         run: |
-          AHEAD=$(git rev-list --count HEAD..upstream/main)
+          AHEAD=$(git rev-list --count HEAD..upstream/dev)
           echo "upstream has $AHEAD new commits"
           echo "ahead=$AHEAD" >> $GITHUB_OUTPUT
 
@@ -37,7 +37,7 @@ jobs:
         if: steps.check.outputs.ahead != '0'
         run: |
           set -euo pipefail
-          if git merge upstream/main --no-edit --no-ff; then
+          if git merge upstream/dev --no-edit --no-ff; then
             git push origin main
             echo "✅ Synced cleanly"
             exit 0
@@ -49,7 +49,7 @@ jobs:
             echo "::error::unexpected merge conflicts: [$CONFLICTS]"
             exit 1
           fi
-          CORE_REF=$(git show upstream/main:nb4a.properties | sed -n 's/^THRONE_CORE_REF=//p' | tr -d '\r')
+          CORE_REF=$(git show upstream/dev:nb4a.properties | sed -n 's/^THRONE_CORE_REF=//p' | tr -d '\r')
           git checkout --ours nb4a.properties
           if [ -n "$CORE_REF" ]; then
             sed -i "s#^THRONE_CORE_REF=.*#THRONE_CORE_REF=${CORE_REF}#" nb4a.properties
@@ -73,7 +73,7 @@ jobs:
             cd $(basename ${{ github.repository }})
             git remote add upstream https://github.com/throneproj/ThroneForAndroid.git
             git fetch upstream
-            git merge upstream/main
+            git merge upstream/dev
             # 解决冲突后 push
             \`\`\`
 

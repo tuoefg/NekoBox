@@ -29,11 +29,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 
 /**
- * The sign-in prompt of an OpenVPN/OpenConnect endpoint of the running profile (the desktop's DialogVpnAuth): the
- * fields of its challenge by kind, answered or cancelled through the service, and the refusal when the server rejects
- * the sign-in. Back leaves the challenge pending; what is typed only ever goes to the service.
+ * The sign-in prompt of an OpenVPN/OpenConnect/Tailscale/NetBird endpoint of the running profile (the desktop's
+ * DialogVpnAuth): the fields of its challenge by kind, answered or cancelled through the service, and the refusal when
+ * the server rejects the sign-in. Back leaves the challenge pending; what is typed only ever goes to the service.
  */
 class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
 
@@ -51,6 +52,11 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
 
         fun intent(context: Context, tag: String): Intent =
             Intent(context, VpnAuthActivity::class.java).putExtra(EXTRA_TAG, tag)
+
+        private var current = WeakReference<VpnAuthActivity>(null)
+
+        /** The endpoint of the open prompt, which may lie behind other screens. */
+        val openTag: String? get() = current.get()?.takeUnless { it.isFinishing }?.endpointTag
     }
 
     /** One answer slot: an OpenVPN answer key or a form field's submission key, and how to read it. */
@@ -83,6 +89,7 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
         setContentView(binding.root)
         setFinishOnTouchOutside(false)
         endpointTag = intent.getStringExtra(EXTRA_TAG)
+        current = WeakReference(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -128,7 +135,13 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
         val tag = endpointTag
         val challenge = tag?.let(state::challenge)?.takeUnless { it.expired() }
         if (challenge != null) {
-            if (challenge.key != answered && challenge.key != shown?.key) showChallenge(challenge)
+            if (challenge.key == answered) return
+            if (challenge.key != shown?.key) {
+                showChallenge(challenge)
+            } else if (challenge.kind == VpnAuthState.KIND_LOGIN && challenge != shown && !busy) {
+                showLogin(challenge)
+                startCountDown(challenge)
+            }
             return
         }
         val failure = tag?.let(state::failure)
@@ -160,6 +173,7 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
         busy = false
         inputs.clear()
         binding.fields.removeAllViews()
+        text(binding.code, null)
         deadlineJob?.cancel()
         waitJob?.cancel()
         binding.progress.visibility = View.GONE
@@ -181,8 +195,8 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
             VpnAuthState.KIND_CREDENTIALS -> {
                 val username = textField(ANSWER_USERNAME, getString(R.string.username), challenge.username, masked = false)
                 val password = textField(ANSWER_PASSWORD, getString(R.string.password), "", masked = true)
-                // The core packs the answer into SCRV1 next to the password; the message is its label.
-                textField(ANSWER_SECRET, challenge.message.ifEmpty { getString(R.string.vpn_auth_answer) }, "", !challenge.echo)
+                // Only a static challenge has a message: the label of the answer the core packs into SCRV1 next to the password.
+                if (challenge.message.isNotEmpty()) textField(ANSWER_SECRET, challenge.message, "", !challenge.echo)
                 text(binding.message, null)
                 (if (challenge.username.isEmpty()) username else password).requestFocus()
                 buttons(negative = cancel, positive = getString(R.string.vpn_auth_sign_in) to { submit(challenge) })
@@ -216,6 +230,8 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
                 )
             }
 
+            VpnAuthState.KIND_LOGIN -> showLogin(challenge)
+
             VpnAuthState.KIND_BROWSER -> {
                 text(binding.url, challenge.url)
                 text(binding.message, getString(R.string.vpn_auth_browser_unsupported))
@@ -228,18 +244,49 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
                 buttons(negative = cancel)
             }
         }
-        if (challenge.deadline > 0) deadlineJob = lifecycleScope.launch { countDown(challenge) }
+        startCountDown(challenge)
+    }
+
+    /** One login keeps its id while its address and code change: a refused attempt gets a new pair, an expired code none. */
+    private fun showLogin(challenge: VpnAuthState.Challenge) {
+        shown = challenge
+        val open = challenge.url.isNotEmpty()
+        text(binding.error, challenge.error)
+        text(binding.message, getString(if (open) R.string.vpn_auth_login_hint else R.string.vpn_auth_login_expired))
+        text(binding.url, challenge.url)
+        text(binding.code, if (challenge.userCode.isEmpty()) null else getString(R.string.vpn_auth_code, challenge.userCode))
+        binding.code.setOnClickListener {
+            if (SagerNet.trySetPrimaryClip(challenge.userCode)) Toast.makeText(this, R.string.grp_copied, Toast.LENGTH_SHORT).show()
+        }
+        status(null)
+        // The address is the control server's word: anything but a web page would open some other app.
+        val webPage = Uri.parse(challenge.url).scheme?.lowercase().let { it == "https" || it == "http" }
+        buttons(
+            negative = getString(R.string.vpn_auth_close) to { finish() },
+            positive = when {
+                !open -> getString(R.string.vpn_auth_new_code) to { submit(challenge) }
+                webPage -> getString(R.string.vpn_auth_open_browser) to { openUrl(challenge.url) }
+                else -> null
+            },
+        )
     }
 
     private fun showFailure(failure: VpnAuthState.Failure) {
         reset()
         shownFailure = failure
-        binding.title.setText(if (failure.authFailed) R.string.vpn_auth_refused else R.string.vpn_auth_failed)
+        binding.title.setText(
+            when {
+                failure.waiting -> R.string.vpn_auth_waiting
+                failure.authFailed -> R.string.vpn_auth_refused
+                else -> R.string.vpn_auth_failed
+            }
+        )
         binding.endpoint.text = failure.name
         text(binding.error, failure.error)
         text(binding.banner, null)
-        text(binding.message, getString(R.string.vpn_auth_refused_hint))
+        text(binding.message, if (failure.waiting) null else getString(R.string.vpn_auth_refused_hint))
         text(binding.url, null)
+        if (failure.waiting) return buttons(negative = getString(R.string.vpn_auth_close) to { finish() })
         buttons(
             negative = getString(R.string.vpn_auth_close) to { finish() },
             positive = getString(R.string.vpn_auth_restart) to {
@@ -249,10 +296,17 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
         )
     }
 
+    private fun startCountDown(challenge: VpnAuthState.Challenge) {
+        deadlineJob?.cancel()
+        if (challenge.deadline > 0) deadlineJob = lifecycleScope.launch { countDown(challenge) }
+    }
+
     private suspend fun countDown(challenge: VpnAuthState.Challenge) {
         while (true) {
             val remaining = challenge.deadline - System.currentTimeMillis() / 1000
             if (remaining <= 0) {
+                // The core reports the end of a login's code, and the sign-in itself goes on.
+                if (!challenge.expires) return status(null)
                 // The core drops an expired challenge itself, so cancelling it would only fail.
                 Toast.makeText(this, R.string.vpn_auth_expired, Toast.LENGTH_SHORT).show()
                 finish()
@@ -341,7 +395,8 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
     private fun submit(challenge: VpnAuthState.Challenge) {
         if (busy) return
         val answer = answerJson(challenge)
-        setBusy(true, getString(R.string.vpn_auth_submitting))
+        val login = challenge.kind == VpnAuthState.KIND_LOGIN
+        setBusy(true, if (login) null else getString(R.string.vpn_auth_submitting))
         lifecycleScope.launch {
             val service = awaitService() ?: return@launch notRunning()
             val error = withContext(Dispatchers.IO) {
@@ -352,6 +407,11 @@ class VpnAuthActivity : ThemedActivity(), SagerConnection.Callback {
                 }
             }
             if (shown?.key != challenge.key) return@launch
+            if (login) {
+                // The new code comes as a change of the same challenge, maybe before this answer.
+                setBusy(false, error)
+                return@launch render(VpnAuthClient.state.value)
+            }
             if (error.isNotEmpty()) {
                 setBusy(false, error)
                 return@launch

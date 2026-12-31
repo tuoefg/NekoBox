@@ -104,12 +104,18 @@ internal object RouteTexts {
         if (rule.network_is_expensive) parts.add(context.getString(R.string.route_summary_metered))
         list("ssid", rule.wifi_ssid)
         list("bssid", rule.wifi_bssid)
+        list("gateway mac", rule.gateway_mac_address)
         if (parts.isEmpty()) {
             parts.add(context.getString(R.string.route_summary_no_conditions))
         }
         if (rule.invert) parts.add(context.getString(R.string.route_summary_inverted))
         return parts.joinToString(" · ")
     }
+
+    /** What an endpoint rule takes; [owner] is the endpoint whose inner hop it names. */
+    fun endpointConditions(context: Context, owner: String?): String = listOfNotNull(
+        context.getString(R.string.route_endpoint_rule_sum), owner?.let { context.getString(R.string.route_endpoint_rule_inner, it) }
+    ).joinToString(" · ")
 
     /** Epoch seconds as a short date and time. */
     fun dateTime(context: Context, epochSeconds: Long): String = DateUtils.formatDateTime(
@@ -129,8 +135,7 @@ internal object RouteServers {
     private var observing = false
 
     /**
-     * Every server profile as (id, "[group] name"), groups and profiles in their list order. Auto selectors are left
-     * out: they are not a fixed server, so a rule routing to one fails the build (generate.cpp:1281-1286).
+     * Every server profile as (id, "[group] name"), groups and profiles in their list order.
      */
     fun list(): List<Pair<Long, String>> {
         val keep = observe()
@@ -140,7 +145,7 @@ internal object RouteServers {
         val out = ArrayList<Pair<Long, String>>()
         for (group in SagerDatabase.groupDao.allGroups()) {
             val prefix = "[" + group.displayName() + "] "
-            val rows = SagerDatabase.proxyDao.getNamesByGroup(group.id).filter { it.type != "autoselector" }
+            val rows = SagerDatabase.proxyDao.getNamesByGroup(group.id)
             // The name column is the outbound's name, its display name unless it is empty or the outbound unusable.
             val parsed = names(rows.filter {
                 it.name.isNullOrEmpty() || invalidTypes.getOrPut(it.type) { OutboundFactory.newByType(it.type).invalid }
@@ -181,7 +186,7 @@ internal object RouteServers {
         observing
     }
 
-    /** "[group] name" of an existing profile [list] leaves out, so a rule already using an auto selector still names it. */
+    /** "[group] name" of an existing profile [list] leaves out, so a rule already using it still names it. */
     fun label(id: Long): String? {
         val profile = ProfileManager.getProfile(id) ?: return null
         val group = SagerDatabase.groupDao.getById(profile.groupId) ?: return null

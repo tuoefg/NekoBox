@@ -10,6 +10,7 @@ import io.nekohasekai.sagernet.outbound.SecurityLevel
 import io.nekohasekai.sagernet.outbound.displayTransportName
 import io.nekohasekai.sagernet.outbound.withPrivateServer
 import io.nekohasekai.sagernet.outbound.common.XrayChecks
+import io.nekohasekai.sagernet.outbound.common.XrayProtection
 import io.nekohasekai.sagernet.outbound.common.normalizeXrayNetwork
 import io.nekohasekai.sagernet.outbound.common.stripXrayFinalmaskKeyLog
 import io.nekohasekai.sagernet.outbound.common.upgradeXrayOutbound
@@ -17,7 +18,7 @@ import io.nekohasekai.sagernet.outbound.common.withXrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayDownloadLeg
 import io.nekohasekai.sagernet.outbound.common.xrayFinalmaskHasXdns
 import io.nekohasekai.sagernet.outbound.common.xrayLower
-import io.nekohasekai.sagernet.outbound.common.xrayNetworks
+import io.nekohasekai.sagernet.outbound.common.xrayStreamProtection
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonNull
@@ -31,6 +32,7 @@ import io.nekohasekai.sagernet.validation.Issue
 import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.addIssue
+import io.nekohasekai.sagernet.validation.outboundReferenceTag
 import io.nekohasekai.sagernet.validation.vtr
 
 /**
@@ -48,6 +50,9 @@ class Custom : Outbound("custom") {
 
     /** A sing-box full config (`fullconfig`), which replaces the whole core config; the Xray one is [isXrayFullConfig]. */
     fun isFullConfig(): Boolean = subtype == CUSTOM_FULL_CONFIG
+
+    /** A sing-box outbound of type direct, which has the same place in a path as a Direct profile. */
+    fun isDirect(): Boolean = subtype == CUSTOM_OUTBOUND && configObject().string("type") == "direct"
 
     /** QString2QJsonObject(config): an empty object when the text is not a JSON object. */
     fun configObject(): JsonObject = JsonInput.parseObject(config)
@@ -177,7 +182,7 @@ class Custom : Outbound("custom") {
 
     /**
      * Custom::StripForeignState (custom.cpp): what would expose this device, write files where the sender chose or start
-     * a program. Tailscale's SSH server and Taildrop folder are not stripped: Tailscale is not on Android.
+     * a program.
      */
     override fun stripForeignState(issues: MutableList<Issue>) {
         val root = strictConfigObject()
@@ -239,34 +244,6 @@ class Custom : Outbound("custom") {
         const val CUSTOM_XRAY_FULL_CONFIG = "xrayfullconfig"
 
         private val SUBTYPES = listOf(CUSTOM_OUTBOUND, CUSTOM_FULL_CONFIG, CUSTOM_XRAY_OUTBOUND, CUSTOM_XRAY_FULL_CONFIG)
-
-        /**
-         * SubscriptionParser.cpp:164-179 makeProfileForXrayOutbound: infrastructure protocols are dropped, a VLESS
-         * outbound becomes an xrayvless profile when it parses, everything else a custom `xrayoutbound` whose config
-         * is the Indented JSON text, named after the tag. Android keeps a VLESS outbound over a network the xrayvless
-         * profile does not model custom too, so its settings survive.
-         */
-        @JvmStatic
-        fun fromXrayOutbound(out: JsonObject): Outbound? {
-            if (out.isEmpty()) return null
-            val protocol = out.string("protocol")
-            if (isXrayInfra(protocol)) return null
-            if (protocol == "vless") {
-                val normalized = XrayVless.normalizeForParse(out)
-                if (normalized != null) {
-                    val vless = OutboundFactory.newByType("xrayvless")
-                    if (!vless.invalid && vless.parseFromJson(normalized) && vless.getXrayStream().network in xrayNetworks) {
-                        return vless
-                    }
-                }
-            }
-            val custom = Custom()
-            custom.subtype = CUSTOM_XRAY_OUTBOUND
-            custom.config = JsonWriter.writeIndented(out)
-            val tag = out.string("tag")
-            if (tag.isNotEmpty()) custom.name = tag
-            return custom
-        }
 
         /**
          * SubscriptionParser.cpp:396-402: one element of an Xray config array, or (Android only) a single config whose
@@ -352,10 +329,6 @@ class Custom : Outbound("custom") {
         /** custom.cpp:15-18. */
         private fun isSingBoxInfra(t: String): Boolean = t == "direct" || t == "block" || t == "dns"
 
-        /** custom.cpp:71-75: direct and block are Xray's aliases of freedom and blackhole. */
-        private fun isXrayInfra(p: String): Boolean =
-            p == "freedom" || p == "direct" || p == "blackhole" || p == "block" || p == "dns" || p == "loopback"
-
         /** custom.cpp xrayAgreed: Xray keeps one spelling of a key, so a label trusts only a value every spelling agrees on; null when they differ. */
         private fun xrayAgreed(o: JsonObject, name: String): Any? {
             val keys = keysNamed(o, name)
@@ -363,6 +336,10 @@ class Custom : Outbound("custom") {
             val first = o[keys[0]]
             return if (keys.all { o[it] == first }) first else null
         }
+
+        /** custom.cpp xrayTransport: a set method outranks network. */
+        private fun xrayTransport(stream: JsonObject): String =
+            JsonValues.toStringValue(customValueNamed(stream, "method")).ifEmpty { JsonValues.toStringValue(customValueNamed(stream, "network")) }
 
         /** custom.cpp xrayAgreedName, for names Xray lower-cases: empty when there are none, null when they differ. */
         private fun xrayAgreedName(lowerCased: List<String>): String? {
@@ -430,7 +407,7 @@ class Custom : Outbound("custom") {
         }
 
         private fun singBoxFullConfigEgress(cfg: JsonObject): JsonObject =
-            resolveSingBoxEgress(cfg.array("outbounds"), cfg.obj("route").string("final"), 5)
+            resolveSingBoxEgress(cfg.array("outbounds"), outboundReferenceTag(cfg.obj("route")["final"]), 5)
 
         // custom.cpp:44-69: the named tag, or the first outbound (sing-box's default egress), through selector/urltest groups.
         private fun resolveSingBoxEgress(outbounds: JsonArray, tag: String, depth: Int): JsonObject {
@@ -451,8 +428,8 @@ class Custom : Outbound("custom") {
             val type = target.string("type")
             if (type == "selector" || type == "urltest") {
                 val subs = target.array("outbounds")
-                var next = target.string("default")
-                if (next.isEmpty() && subs.isNotEmpty()) next = JsonValues.toStringValue(subs[0])
+                var next = outboundReferenceTag(target["default"])
+                if (next.isEmpty() && subs.isNotEmpty()) next = outboundReferenceTag(subs[0])
                 return resolveSingBoxEgress(outbounds, next, depth - 1)
             }
             if (type.isEmpty() || isSingBoxInfra(type)) return JsonObject()
@@ -462,7 +439,7 @@ class Custom : Outbound("custom") {
         /** custom.cpp xrayOutboundSecurity. */
         private fun xrayOutboundSecurity(o: JsonObject): SecurityInfo {
             val agreedProtocol = xrayAgreedProtocol(o)
-            if (agreedProtocol != null && (agreedProtocol.isEmpty() || isXrayInfra(agreedProtocol))) return SecurityInfo()
+            if (agreedProtocol != null && (agreedProtocol.isEmpty() || isXrayInfraProtocol(agreedProtocol))) return SecurityInfo()
             // Disagreeing spellings leave the protocol unknown, so only TLS or REALITY lift the label above Raw.
             val protocol = agreedProtocol ?: ""
 
@@ -475,23 +452,15 @@ class Custom : Outbound("custom") {
                 streams.add(value as? JsonObject ?: JsonObject())
             }
             val stream0 = streams.firstOrNull() ?: JsonObject()
-            val network = JsonValues.toStringValue(customValueNamed(stream0, "network")).lowercase()
+            val network = normalizeXrayNetwork(xrayTransport(stream0))
             val finalmask = customValueNamed(stream0, "finalmask") as? JsonObject ?: JsonObject()
-            val transport = if (normalizeXrayNetwork(network) == "kcp" && xrayFinalmaskHasXdns(finalmask)) "XDNS" else displayTransportName(network)
+            val transport = if (network == "kcp" && xrayFinalmaskHasXdns(finalmask)) "XDNS" else displayTransportName(network)
             val securities = streams.flatMap { stream -> keysNamed(stream, "security").map { JsonValues.toStringValue(stream[it]).lowercase() } }
             val security = if (streamsKnown) xrayAgreedName(securities) ?: "" else ""
             var info = when (security) {
                 "reality" -> SecurityInfo("Reality", transport, SecurityLevel.Secure)
-                "tls" -> {
-                    var insecure = false
-                    for (stream in streams) {
-                        for (tlsKey in keysNamed(stream, "tlsSettings")) {
-                            val tls = stream.obj(tlsKey)
-                            for (key in keysNamed(tls, "allowInsecure")) insecure = insecure || tls.bool(key)
-                        }
-                    }
-                    if (insecure) SecurityInfo("Insecure TLS", transport, SecurityLevel.Weak) else SecurityInfo("TLS", transport, SecurityLevel.Secure)
-                }
+                "tls" -> if (xrayStreamProtection(streams) == XrayProtection.Unverified) SecurityInfo("Insecure TLS", transport, SecurityLevel.Weak)
+                else SecurityInfo("TLS", transport, SecurityLevel.Secure)
                 else -> SecurityInfo("Raw", transport, SecurityLevel.None)
             }
             // Shadowsocks, WireGuard and VLESS Encryption wrap the whole connection, both XHTTP legs included; Xray's none and plain ciphers do not encrypt.
@@ -500,10 +469,10 @@ class Custom : Outbound("custom") {
                 protocol == "wireguard" ||
                 (protocol == "vless" && XrayVless.isVlessEncrypted(xrayVlessEncryption(xrayAgreed(o, "settings") as? JsonObject ?: JsonObject())))
             if (!encrypts) info = withXrayDownloadLeg(info, xrayOutboundAddress(o), xrayDownloadLeg(o))
-            if (info.level != SecurityLevel.None) return info
-            // Without transport security those still encrypt; VMess counts as insecure.
+            if (info.level == SecurityLevel.Secure) return info
+            // Without verified transport security those still encrypt; VMess counts as insecure.
             if (encrypts) return info.copy(label = "Encrypted", level = SecurityLevel.Secure)
-            if (protocol == "vmess") return info.copy(label = "Insecure", level = SecurityLevel.Weak)
+            if (protocol == "vmess" && info.level == SecurityLevel.None) return info.copy(label = "Insecure", level = SecurityLevel.Weak)
             return info
         }
 
@@ -513,7 +482,7 @@ class Custom : Outbound("custom") {
         /** custom.cpp:134-164. */
         private fun xrayOutboundIdentity(o: JsonObject): JsonObject {
             val protocol = o.string("protocol")
-            if (protocol.isEmpty() || isXrayInfra(protocol)) return JsonObject()
+            if (protocol.isEmpty() || isXrayInfraProtocol(protocol)) return JsonObject()
             val id = JsonObject()
             id["protocol"] = protocol
             val peer = xrayOutboundPeer(o)
@@ -523,7 +492,7 @@ class Custom : Outbound("custom") {
             }
             val stream = o.obj("streamSettings")
             val sid = JsonObject()
-            val network = stream.string("network")
+            val network = xrayTransport(stream)
             if (network.isNotEmpty()) sid["network"] = network
             val security = stream.string("security")
             if (security.isNotEmpty()) sid["security"] = security
@@ -544,7 +513,7 @@ class Custom : Outbound("custom") {
         private fun firstXrayEgress(outbounds: JsonArray): JsonObject {
             for (v in outbounds) {
                 val obj = v as? JsonObject ?: JsonObject()
-                if (!isXrayInfra(obj.string("protocol"))) return obj
+                if (!isXrayInfraProtocol(obj.string("protocol"))) return obj
             }
             return JsonObject()
         }
@@ -580,6 +549,9 @@ object CustomChecks {
  */
 fun stripXrayStreamKeyLog(stream: JsonObject, at: String, issues: MutableList<Issue>): Boolean = stripXrayKeyLog(stream, at, issues)
 
+/** Xray outbounds that lead to no server; direct and block are its aliases of freedom and blackhole. */
+fun isXrayInfraProtocol(protocol: String): Boolean = protocol in listOf("freedom", "direct", "blackhole", "block", "dns", "loopback")
+
 /** custom.cpp keysNamed: the core matches object keys case-insensitively, so every spelling of a key sets the same option. */
 private fun keysNamed(o: JsonObject, name: String): List<String> = o.sortedKeys().filter { it.equals(name, ignoreCase = true) }
 
@@ -597,7 +569,10 @@ private fun isTorOptionName(key: String): Boolean =
 private fun isTorPluginOption(key: String): Boolean = key.length >= 4 &&
     ("ClientTransportPlugin".startsWith(key, ignoreCase = true) || "ServerTransportPlugin".startsWith(key, ignoreCase = true))
 
-/** custom.cpp stripLaunchers: removes what would make the core start a program; true when anything went. */
+/**
+ * custom.cpp stripLaunchers: removes what would make the core start a program, let a tailnet into this device or share
+ * another profile's device; true when anything went.
+ */
 private fun stripLaunchers(o: JsonObject, at: String, issues: MutableList<Issue>): Boolean {
     var removed = false
     fun report(key: String, message: String, value: String = "") {
@@ -642,6 +617,20 @@ private fun stripLaunchers(o: JsonObject, at: String, issues: MutableList<Issue>
                 }
             }
         }
+
+        "tailscale" -> {
+            for (key in keysNamed(o, "ssh_server")) {
+                val ssh = o[key]
+                val enabled = if (ssh is JsonObject) keysNamed(ssh, "enabled").any { ssh.bool(it) } else JsonValues.toBool(ssh)
+                if (!enabled) continue
+                report(key, vtr(R.string.validation_custom_tailscale_ssh))
+                o.remove(key)
+            }
+            strip("taildrop_directory", vtr(R.string.validation_custom_tailscale_taildrop), true)
+            strip("state_directory", vtr(R.string.validation_custom_tailscale_state), true)
+        }
+
+        "netbird" -> strip("state_directory", vtr(R.string.validation_custom_netbird_state), true)
     }
     return removed
 }
@@ -689,7 +678,7 @@ private val LOCAL_INBOUND_TYPES = listOf("mixed", "socks", "http", "direct", "re
 
 private val ENDPOINT_TYPES = setOf(
     "wireguard", "tailscale", "masque", "masque-client", "masque-server", "openvpn-client", "openvpn-server", "openconnect",
-    "ikev2-client", "ikev2-server",
+    "ikev2-client", "ikev2-server", "sstp-client", "sstp-server", "netbird",
 )
 
 /** QHostAddress(text).isLoopback(): 127.0.0.0/8, ::1 and the v4-mapped 127.0.0.0/8, a scope id allowed. */

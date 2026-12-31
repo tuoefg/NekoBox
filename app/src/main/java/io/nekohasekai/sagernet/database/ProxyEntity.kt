@@ -9,13 +9,13 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import androidx.room.Update
 import io.nekohasekai.sagernet.outbound.InvalidOutbound
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.OutboundFactory
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.types.Chain
+import io.nekohasekai.sagernet.scan.EndpointSources
 import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 
@@ -46,7 +46,10 @@ data class ProxyEntity(
     @ColumnInfo(name = "name") var name: String? = null,
     @ColumnInfo(name = "gid", defaultValue = "0") var groupId: Long = 0L,
     @ColumnInfo(name = "user_order", defaultValue = "0") var userOrder: Long = 0L,
-    /** 0 untested, > 0 ms, -1 failed, [LATENCY_CONNECT_ONLY], [LATENCY_INCONCLUSIVE]; set it via [recordLatency]. */
+    /**
+     * 0 untested, > 0 ms, -1 failed, [LATENCY_CONNECT_ONLY], [LATENCY_INCONCLUSIVE], [LATENCY_STALLED]; set it via
+     * [recordLatency].
+     */
     @ColumnInfo(name = "latency", defaultValue = "0") var latency: Int = 0,
     /** Epoch seconds of the latency measurement, 0 = never. */
     @ColumnInfo(name = "latency_at", defaultValue = "0") var latencyAt: Long = 0L,
@@ -67,6 +70,8 @@ data class ProxyEntity(
     @ColumnInfo(name = "service_checks", defaultValue = "") var serviceChecks: String = "",
     /** The desktop's `endpoint_json`: where the server address comes from (EndpointSource), `{}` = its own. */
     @ColumnInfo(name = "endpoint_json", defaultValue = "{}") var endpointJson: String = "{}",
+    /** The desktop's `handshake_via`: the profile that carries this one's handshakes, -1 for none; see handshakeCarrier(). */
+    @ColumnInfo(name = "handshake_via", defaultValue = "-1") var handshakeVia: Long = -1L,
 ) : Parcelable {
 
     @IgnoredOnParcel
@@ -111,17 +116,17 @@ data class ProxyEntity(
     fun searchText(): String {
         val o = cachedOrNull() ?: parseOutbound(type, outboundJson)
         val displayType = o.displayType().ifEmpty { type }
-        return (o.displayName().ifEmpty { displayType } + "\n" + displayType + "\n" + o.displayAddress()).lowercase()
+        return (o.displayName().ifEmpty { displayType } + "\n" + displayType + "\n" + o.displayAddress() + "\n" +
+            EndpointSources.effectiveHost(this)).lowercase()
     }
 
     fun displayName(): String = outbound.displayName().ifEmpty { displayType() }
 
-    fun displayAddress(): String = outbound.displayAddress()
+    fun displayAddress(): String = EndpointSources.displayEffectiveAddress(this)
 
     fun displayType(): String = outbound.displayType().ifEmpty { type }
 
-    /** The share link of the profile, "" for the types that have none. */
-    fun exportLink(): String = outbound.exportToLink().takeIf { it.contains("://") } ?: ""
+    fun exportLink(): String = outbound.exportToLink()
 
     fun exportJsonLink(strip: Boolean = false): String = outbound.exportJsonLink(strip)
 
@@ -131,17 +136,18 @@ data class ProxyEntity(
 
     fun isXray(): Boolean = outbound.isXray()
 
-    /** isVpnProfile (TestRunner.cpp): an OpenVPN, OpenConnect or IKEv2 endpoint, whose tunnel can be up while a probe fails. */
-    fun isVpnProfile(): Boolean = OutboundFactory.isVpnEndpoint(type)
-
-    /** The desktop's duplicate key (Profile.cpp:87-90): the JSON link without the tag. */
-    fun dedupKey(): String = exportJsonLink(strip = true)
+    /** The desktop's duplicate key (Profile.cpp:87-90): the JSON link without the tag, or an unreadable profile's stored text. */
+    fun dedupKey(): String = if (outbound.invalid) type + outboundJson else exportJsonLink(strip = true)
 
     fun requireChain(): Chain = outbound as? Chain ?: error("profile $id is not a chain")
 
+    /** Still in the group and with the settings of [read], an earlier copy of this profile. */
+    fun isStill(read: ProxyEntity): Boolean = groupId == read.groupId && type == read.type &&
+        outboundJson == read.outboundJson && endpointJson == read.endpointJson && handshakeVia == read.handshakeVia
+
     // ------------------------------------------------------------------------------------------------ test results
 
-    /** Profile.h:64; untested and no-network profiles are neither working nor unavailable. */
+    /** Profile.h:64; untested, no-network and stalled profiles are neither working nor unavailable. */
     fun isWorking(): Boolean = ProxyEntity.isWorking(latency)
 
     fun isUnavailable(): Boolean = ProxyEntity.isUnavailable(latency)
@@ -155,50 +161,14 @@ data class ProxyEntity(
     fun hasTestResults(): Boolean = latency != 0 || testCountry != null || ipOut != null || dlSpeed != null ||
         ulSpeed != null || testError != null || serviceChecks.isNotEmpty()
 
-    /** Profile::ClearTestResults, plus the Android-only error text. */
-    fun clearTestResults() {
-        testCountry = null
-        ipOut = null
-        serviceChecks = ""
-        latency = 0
-        latencyAt = 0L
-        dlSpeed = null
-        ulSpeed = null
-        testError = null
-    }
-
     /**
-     * TestRunner::applyUrlResult: a result is [latencyMs]; a failed VPN profile whose tunnel is up ([connectOnly]) is
-     * [LATENCY_CONNECT_ONLY], a working result that keeps no error (the desktop logs none for it); a failure while the
-     * local network was down ([inconclusive]) is [LATENCY_INCONCLUSIVE], which keeps no error either; else -1. An
-     * aborted test changes nothing and returns false, so nothing is saved.
+     * TestRunner::applyUrlResult: [code] is the [latency] to store; only a failed test keeps its [error]. An aborted test
+     * changes nothing and returns false, so nothing is saved.
      */
-    fun applyUrlResult(
-        latencyMs: Int, error: String, connectOnly: Boolean = false, inconclusive: Boolean = false,
-    ): Boolean {
-        when {
-            isTestAborted(error) -> return false
-
-            error.isEmpty() -> {
-                recordLatency(latencyMs)
-                testError = null
-            }
-
-            connectOnly -> {
-                recordLatency(LATENCY_CONNECT_ONLY)
-                testError = null
-            }
-
-            inconclusive -> {
-                recordLatency(LATENCY_INCONCLUSIVE)
-                testError = null
-            }
-
-            else -> {
-                recordLatency(-1)
-                testError = error
-            }
-        }
+    fun applyUrlResult(code: Int, error: String): Boolean {
+        if (isTestAborted(error)) return false
+        recordLatency(code)
+        testError = error.takeIf { isUnavailable(code) }
         return true
     }
 
@@ -247,6 +217,9 @@ data class ProxyEntity(
         /** kLatencyInconclusive (Profile.h:41): failed while the local network was down, so it says nothing. */
         const val LATENCY_INCONCLUSIVE = -3
 
+        /** kLatencyStalled (Profile.h): passed the test, but freezes under load. */
+        const val LATENCY_STALLED = -4
+
         /** The rate text of a failed speed test. */
         const val SPEED_NA = "N/A"
 
@@ -256,11 +229,11 @@ data class ProxyEntity(
 
         /**
          * Profile::IsUnavailable for a latency code: a failed test; connect-only counts as working, a no-network result
-         * as neither.
+         * and a stall, which depends on the user's network, as neither.
          */
         @JvmStatic
-        fun isUnavailable(latency: Int): Boolean =
-            latency < 0 && latency != LATENCY_CONNECT_ONLY && latency != LATENCY_INCONCLUSIVE
+        fun isUnavailable(latency: Int): Boolean = latency < 0 && latency != LATENCY_CONNECT_ONLY &&
+            latency != LATENCY_INCONCLUSIVE && latency != LATENCY_STALLED
 
         /** Profile::HasLatencyResult: untested and no-network results count as never measured. */
         @JvmStatic
@@ -304,9 +277,6 @@ data class ProxyEntity(
     @androidx.room.Dao
     interface Dao {
 
-        @Query("SELECT * FROM `profiles`")
-        fun getAll(): List<ProxyEntity>
-
         @Query("SELECT `id` FROM `profiles` WHERE `gid` = :groupId ORDER BY `user_order`, `id`")
         fun getIdsByGroup(groupId: Long): List<Long>
 
@@ -317,6 +287,13 @@ data class ProxyEntity(
         /** The lowest id whose stored name is [name]. */
         @Query("SELECT `id` FROM `profiles` WHERE `name` = :name ORDER BY `id` LIMIT 1")
         fun idByName(name: String): Long?
+
+        /** The profiles with an endpoint source of their own in the groups kept sorted by [sortMethod]. */
+        @Query(
+            "SELECT `id` FROM `profiles` WHERE `endpoint_json` != '{}' AND `gid` IN " +
+                "(SELECT `id` FROM `groups` WHERE `sort_method` = :sortMethod)"
+        )
+        fun idsWithEndpointSource(sortMethod: Int): List<Long>
 
         /** The profiles without a stored name, by id; their display name comes from the outbound. */
         @Query("SELECT * FROM `profiles` WHERE `name` IS NULL OR `name` = '' ORDER BY `id`")
@@ -329,6 +306,10 @@ data class ProxyEntity(
         /** Which of [proxyIds] exist (at most 999 ids per call on old SQLite). */
         @Query("SELECT `id` FROM `profiles` WHERE `id` IN (:proxyIds)")
         fun existingIds(proxyIds: List<Long>): List<Long>
+
+        /** Which of [proxyIds] are [isUnavailable] (at most 999 ids per call on old SQLite). */
+        @Query("SELECT `id` FROM `profiles` WHERE `id` IN (:proxyIds) AND `latency` = -1")
+        fun unavailableAmong(proxyIds: List<Long>): List<Long>
 
         /** Which of [proxyIds] exist outside group [groupId] (at most 998 ids per call on old SQLite). */
         @Query("SELECT `id` FROM `profiles` WHERE `id` IN (:proxyIds) AND `gid` != :groupId")
@@ -355,13 +336,14 @@ data class ProxyEntity(
 
         /**
          * The group's members without their data: `type`, `outbound_json` and `service_checks` are empty,
-         * `endpoint_json` is `{}`, `name`, `test_country` and `test_error` null, so only the keys that read plain columns
-         * (test results, traffic) can be taken from them.
+         * `endpoint_json` is `{}`, `handshake_via` -1, `name`, `test_country` and `test_error` null, so only the keys that
+         * read plain columns (test results, traffic) can be taken from them.
          */
         @Query(
             "SELECT `id`, '' AS `type`, NULL AS `name`, `gid`, `user_order`, `latency`, `latency_at`, `dl_speed`, " +
                 "`ul_speed`, NULL AS `test_country`, `ip_out`, '' AS `outbound_json`, `traffic_dl`, `traffic_up`, " +
-                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json` FROM `profiles` WHERE `gid` = :groupId"
+                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json`, -1 AS `handshake_via` " +
+                "FROM `profiles` WHERE `gid` = :groupId"
         )
         fun getWithoutDataByGroup(groupId: Long): List<ProxyEntity>
 
@@ -369,7 +351,7 @@ data class ProxyEntity(
         @Query(
             "SELECT `id`, '' AS `type`, NULL AS `name`, `gid`, `user_order`, `latency`, `latency_at`, `dl_speed`, " +
                 "`ul_speed`, NULL AS `test_country`, `ip_out`, '' AS `outbound_json`, `traffic_dl`, `traffic_up`, " +
-                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json` FROM `profiles` " +
+                "NULL AS `test_error`, '' AS `service_checks`, '{}' AS `endpoint_json`, -1 AS `handshake_via` FROM `profiles` " +
                 "WHERE `id` IN (:proxyIds)"
         )
         fun getWithoutData(proxyIds: List<Long>): List<ProxyEntity>
@@ -390,17 +372,8 @@ data class ProxyEntity(
         @Query("SELECT * FROM `profiles` WHERE `id` = :proxyId")
         fun getById(proxyId: Long): ProxyEntity?
 
-        @Query("DELETE FROM `profiles` WHERE `id` = :proxyId")
-        fun deleteById(proxyId: Long): Int
-
         @Query("DELETE FROM `profiles` WHERE `id` IN (:proxyIds)")
         fun deleteByIds(proxyIds: List<Long>): Int
-
-        @Update
-        fun updateProxy(proxy: ProxyEntity): Int
-
-        @Update
-        fun updateProxy(proxies: List<ProxyEntity>): Int
 
         /** Writes only a row whose order differs, so reordering a long group touches only the moved rows. */
         @Query("UPDATE `profiles` SET `user_order` = :order WHERE `id` = :proxyId AND `user_order` != :order")
@@ -416,8 +389,8 @@ data class ProxyEntity(
         @Query("UPDATE `profiles` SET `endpoint_json` = :endpointJson WHERE `id` = :proxyId")
         fun updateEndpointJson(proxyId: Long, endpointJson: String): Int
 
-        @Query("UPDATE `profiles` SET `traffic_dl` = :rx, `traffic_up` = :tx WHERE `id` = :proxyId")
-        fun updateTraffic(proxyId: Long, rx: Long, tx: Long): Int
+        @Query("UPDATE `profiles` SET `handshake_via` = :carrierId WHERE `id` = :proxyId AND `handshake_via` != :carrierId")
+        fun updateHandshakeVia(proxyId: Long, carrierId: Long): Int
 
         @Query("UPDATE `profiles` SET `traffic_dl` = `traffic_dl` + :rx, `traffic_up` = `traffic_up` + :tx WHERE `id` = :proxyId")
         fun addTraffic(proxyId: Long, rx: Long, tx: Long): Int
@@ -441,12 +414,16 @@ data class ProxyEntity(
             testError: String?,
         ): Int
 
-        /** A latency result alone, written only when [latency] differs from the stored one. */
+        /**
+         * A latency result alone, written only when [latency] differs from the stored one, which stays when it is newer,
+         * or a stall found at [keepStallSince] (epoch seconds) or later.
+         */
         @Query(
             "UPDATE `profiles` SET `latency` = :latency, `latency_at` = :latencyAt, `test_error` = :testError " +
-                "WHERE `id` = :proxyId AND `latency` != :latency"
+                "WHERE `id` = :proxyId AND `latency` != :latency AND `latency_at` <= :latencyAt " +
+                "AND NOT (`latency` = $LATENCY_STALLED AND `latency_at` >= :keepStallSince)"
         )
-        fun updateLatency(proxyId: Long, latency: Int, latencyAt: Long, testError: String?): Int
+        fun updateLatency(proxyId: Long, latency: Int, latencyAt: Long, testError: String?, keepStallSince: Long): Int
 
         /** TestRunner::applyServiceResult: the `service_checks` document alone. */
         @Query("UPDATE `profiles` SET `service_checks` = :document WHERE `id` = :proxyId")
@@ -472,32 +449,27 @@ data class ProxyEntity(
         @Insert
         fun insert(proxies: List<ProxyEntity>): List<Long>
 
-        @Query("DELETE FROM `profiles`")
-        fun reset()
-
         /**
          * ClearTestResults(Latency) over a group. The error text belongs to the last test, which failed: it goes with a
          * failed latency unless a failed speed test may own it.
          */
         @Query(
-            "UPDATE `profiles` SET `latency` = 0, `latency_at` = 0, `test_error` = CASE WHEN `latency` < 0 AND " +
-                "`latency` NOT IN (-2, -3) AND COALESCE(`dl_speed`, '') != 'N/A' THEN NULL ELSE `test_error` END " +
-                "WHERE `gid` = :groupId"
+            "UPDATE `profiles` SET `latency` = 0, `latency_at` = 0, `test_error` = CASE WHEN `latency` = -1 AND " +
+                "COALESCE(`dl_speed`, '') != 'N/A' THEN NULL ELSE `test_error` END WHERE `gid` = :groupId"
         )
         fun clearGroupLatency(groupId: Long): Int
 
         /** ClearTestResults(Ip) over a group; the error text stays while a failed latency or speed test may own it. */
         @Query(
-            "UPDATE `profiles` SET `ip_out` = NULL, `test_country` = NULL, `test_error` = CASE WHEN (`latency` < 0 AND " +
-                "`latency` NOT IN (-2, -3)) OR `dl_speed` = 'N/A' THEN `test_error` END WHERE `gid` = :groupId"
+            "UPDATE `profiles` SET `ip_out` = NULL, `test_country` = NULL, `test_error` = CASE WHEN `latency` = -1 OR " +
+                "`dl_speed` = 'N/A' THEN `test_error` END WHERE `gid` = :groupId"
         )
         fun clearGroupExitIp(groupId: Long): Int
 
         /** ClearTestResults(Speed) over a group; the error text goes with a failed speed test unless a failed latency may own it. */
         @Query(
             "UPDATE `profiles` SET `dl_speed` = NULL, `ul_speed` = NULL, `test_error` = CASE WHEN `dl_speed` = 'N/A' AND " +
-                "NOT (`latency` < 0 AND `latency` NOT IN (-2, -3)) THEN NULL ELSE `test_error` END " +
-                "WHERE `gid` = :groupId"
+                "`latency` != -1 THEN NULL ELSE `test_error` END WHERE `gid` = :groupId"
         )
         fun clearGroupSpeed(groupId: Long): Int
 

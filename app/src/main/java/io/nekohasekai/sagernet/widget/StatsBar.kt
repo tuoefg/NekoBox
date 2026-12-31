@@ -20,7 +20,10 @@ import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.whenStarted
 import com.google.android.material.bottomappbar.BottomAppBar
 import com.google.android.material.color.MaterialColors
@@ -28,17 +31,22 @@ import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.shape.ShapeAppearancePathProvider
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.bg.BaseService
+import io.nekohasekai.sagernet.bg.VpnAuthClient
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.ui.MainActivity
 import io.nekohasekai.sagernet.ui.test.TestFormat
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.utils.LanAddresses
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class StatsBar @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null,
@@ -47,6 +55,7 @@ class StatsBar @JvmOverloads constructor(
     companion object {
         private const val INITIAL_HIDE_DELAY_MS = 100L
         private const val SCROLL_TOGGLE_THRESHOLD_DP = 8f
+        private const val LAN_REFRESH_MS = 3000L
     }
 
     private enum class Transition {
@@ -60,12 +69,20 @@ class StatsBar @JvmOverloads constructor(
     private lateinit var txText: TextView
     private lateinit var rxText: TextView
     private var exitText: TextView? = null
+    private var lanText: TextView? = null
+    private var pollJob: Job? = null
     private var statusLine: CharSequence = ""
     private var stateReported = false
     private val exitListener = { showExit() }
     @Suppress("unused")
     private lateinit var behavior: YourBehavior
     private var currentState = BaseService.State.Idle
+
+    /** The network that paused the service, "" when none did. */
+    private var pausedOn = ""
+
+    /** The bar shows while connected and while a network pauses the service. */
+    private val hasStatus: Boolean get() = currentState == BaseService.State.Connected || pausedOn.isNotEmpty()
     private var pendingTransition: Transition? = Transition.HideImmediate
     private var transitionJob: Job? = null
 
@@ -162,6 +179,7 @@ class StatsBar @JvmOverloads constructor(
         txText = findViewById(R.id.tx)
         rxText = findViewById(R.id.rx)
         exitText = findViewById(R.id.exit_country)
+        lanText = findViewById(R.id.lan_address)
         super.setOnClickListener(l)
     }
 
@@ -169,12 +187,28 @@ class StatsBar @JvmOverloads constructor(
         super.onAttachedToWindow()
         ExitIp.listener = exitListener
         showExit()
+        val owner = context as? LifecycleOwner ?: return
+        pollJob = owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    VpnAuthClient.state.map { it?.connected.orEmpty() }.distinctUntilChanged()
+                        .collect { if (it.isNotEmpty()) ExitIp.tunnelUp() }
+                }
+                // Polled: no public callback tells when the phone's own hotspot starts or stops.
+                while (true) {
+                    showLan()
+                    delay(LAN_REFRESH_MS)
+                }
+            }
+        }
     }
 
     // A rotation keeps the lookup; a destroyed activity drops it, since the service may restart unseen meanwhile.
     override fun onDetachedFromWindow() {
         if (ExitIp.listener === exitListener) ExitIp.listener = null
         if ((context as? Activity)?.isChangingConfigurations != true) ExitIp.clear()
+        pollJob?.cancel()
+        pollJob = null
         super.onDetachedFromWindow()
     }
 
@@ -218,15 +252,35 @@ class StatsBar @JvmOverloads constructor(
         updateTooltip()
     }
 
+    /**
+     * label_inbound (mainwindow_view.cpp:343-352), only while other devices can connect: where they reach the mixed
+     * inbound, on every local network the phone is on.
+     */
+    private suspend fun showLan() {
+        val view = lanText ?: return
+        val connected = currentState == BaseService.State.Connected
+        val text = if (connected) withContext(Dispatchers.IO) { lanAddresses() } else ""
+        if (view.text.toString() != text) view.text = text
+        view.isVisible = text.isNotEmpty() && currentState == BaseService.State.Connected
+    }
+
+    private fun lanAddresses(): String {
+        if (DataStore.mixedInboundDisabled || !DataStore.allowLanAccess) return ""
+        val port = DataStore.inboundSocksPort
+        val entries = LanAddresses.list(DataStore.inboundAddress)
+        entries.singleOrNull()?.let { return context.getString(R.string.stats_mixed, "${it.ip}:$port") }
+        return entries.joinToString("\n") { "${context.getString(it.network)}: ${it.ip}:$port" }
+    }
+
     // On TV the bar stays put: it holds the URL test and must stay reachable by D-pad.
     private fun updateHideOnScroll() {
         hideOnScroll = !SagerNet.isTv &&
-            !useExternalScrollDriver && allowShow && currentState == BaseService.State.Connected
+            !useExternalScrollDriver && allowShow && hasStatus
         isFocusable = shouldShow()
     }
 
     private fun shouldShow(): Boolean {
-        return allowShow && currentState == BaseService.State.Connected
+        return allowShow && hasStatus
     }
 
     private fun resetScrollDriverState() {
@@ -273,7 +327,7 @@ class StatsBar @JvmOverloads constructor(
         currentState = state
         allowShow = showControls
         when {
-            !showControls || state != BaseService.State.Connected -> {
+            !showControls || !hasStatus -> {
                 applyTransition(
                     if (animate && showControls) Transition.HideAfterStart else Transition.HideImmediate
                 )
@@ -368,19 +422,27 @@ class StatsBar @JvmOverloads constructor(
         return pendingTransition == Transition.HideAfterStart || transitionJob != null
     }
 
-    fun changeState(state: BaseService.State) {
+    fun changeState(state: BaseService.State, pausedOn: String = "") {
         currentState = state
+        this.pausedOn = pausedOn
         updateHideOnScroll()
         when {
             state == BaseService.State.Connected -> ExitIp.ensure()
-            // MainActivity.onCreate reports Idle before its service connection does: a rotation keeps the lookup.
+            // A new main window reports Idle before its service connection knows better: the lookup stays.
             state != BaseService.State.Idle || stateReported -> ExitIp.clear()
         }
         stateReported = true
         showExit()
         if (state == BaseService.State.Connected) {
             setStatus(app.getText(R.string.vpn_connected))
+            (context as? LifecycleOwner)?.lifecycleScope?.launch { showLan() }
+        } else if (pausedOn.isNotEmpty()) {
+            lanText?.isVisible = false
+            txText.text = ""
+            rxText.text = ""
+            setStatus(context.getString(R.string.network_actions_paused, pausedOn))
         } else {
+            lanText?.isVisible = false
             updateSpeed(0, 0)
             setStatus(
                 context.getText(
@@ -421,6 +483,7 @@ class StatsBar @JvmOverloads constructor(
                         when (elapsed) {
                             ProxyEntity.LATENCY_CONNECT_ONLY -> app.getText(R.string.test_connect_ok)
                             ProxyEntity.LATENCY_INCONCLUSIVE -> app.getText(R.string.test_unknown)
+                            ProxyEntity.LATENCY_STALLED -> app.getText(R.string.test_stalls_hint)
                             else -> app.getString(
                                 if (DataStore.testUrl.startsWith("https://")) {
                                     R.string.connection_test_available

@@ -10,15 +10,16 @@ import io.nekohasekai.sagernet.outbound.common.OUTBOUND_NETWORKS
 import io.nekohasekai.sagernet.outbound.common.Tls
 import io.nekohasekai.sagernet.outbound.common.Transport
 import io.nekohasekai.sagernet.outbound.common.importOutboundNetwork
+import io.nekohasekai.sagernet.outbound.common.moveHostHeader
 import io.nekohasekai.sagernet.outbound.common.tlsForTransport
 import io.nekohasekai.sagernet.outbound.common.transportForTls
 import io.nekohasekai.sagernet.outbound.json.JsonObject
 import io.nekohasekai.sagernet.outbound.link.LinkBuilder
 import io.nekohasekai.sagernet.outbound.link.LinkParser
 import io.nekohasekai.sagernet.outbound.link.XrayOnlyLinkLayer
+import io.nekohasekai.sagernet.outbound.link.isLinkFlagOn
 import io.nekohasekai.sagernet.outbound.link.reportXrayOnlyLinkKeys
 import io.nekohasekai.sagernet.validation.Issue
-import io.nekohasekai.sagernet.validation.ParseDiag
 import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.Validation
 import io.nekohasekai.sagernet.validation.addIssue
@@ -49,19 +50,19 @@ class Trojan : Outbound("trojan") {
         // subconverter writes the password unescaped, so the parser splits it at its first ':'
         password = if (url.password.isEmpty()) url.userName else url.userName + ":" + url.password
         if (serverPort == 0) serverPort = 443
-        if (refuseRealityPqv(q, "Trojan")) return false
         tls.parseFromLink(url)
         // subconverter and trojan-gfw links leave security out; the core then takes the server address as the SNI
         if (!tls.enabled && QtStrings.trimmed(q.valueFully("security")).isEmpty()) tls.enabled = true
         transport.parseFromLink(url)
         // subconverter's only WebSocket marker; mihomo sends the SNI as the Host, the core the server address
-        val ws = q.valueFully("ws")
-        if (!q.has("type") && (ws == "1" || ws == "true")) {
+        if (!q.has("type") && isLinkFlagOn(q.valueFully("ws"))) {
             transport.type = "ws"
             if (q.has("wspath")) transport.path = q.valueFully("wspath")
-            if (!q.has("host")) transport.host = tls.server_name
+            transport.host = moveHostHeader(transport.headers, transport.host)
+            if (!q.has("host") && transport.host.isEmpty()) transport.host = tls.server_name
             transport.takeWsEarlyData()
         }
+        tls.nameFromLinkHost(server, transport.linkHost(q), true).let { if (it.isNotEmpty()) tls.server_name = it }
         multiplex.parseFromLink(url)
         // Xray reads vcn only under TLS.
         reportXrayOnlyLinkKeys(q, XrayOnlyLinkLayer.Tcp, if (tls.enabled && !tls.reality.enabled) emptyList() else listOf("vcn"))
@@ -74,8 +75,7 @@ class Trojan : Outbound("trojan") {
         if (proxy.type != "trojan" || proxy.reportTlsWrapper("Trojan")) return false
         baseParseFromClash(proxy)
         password = proxy.string("password")
-        // Only an explicit udp: false turns UDP off; see ClashProxy.hasUdp.
-        if (proxy.hasUdp && !proxy.bool("udp")) network = "tcp"
+        if (proxy.tcpOnly) network = "tcp"
         tls.parseFromClash(proxy)
         tls.enabled = true
         transport.parseFromClash(proxy)
@@ -88,7 +88,7 @@ class Trojan : Outbound("trojan") {
         if (obj.isEmpty() || obj.string("type") != "trojan") return false
         super.parseFromJson(obj)
         if (obj.contains("password")) password = obj.string("password")
-        if (obj.contains("network")) network = if (ParseDiag.active()) importOutboundNetwork(obj["network"]) else obj.string("network")
+        if (obj.contains("network")) network = importOutboundNetwork(obj["network"])
         if (obj.contains("tls")) tls.parseFromJson(obj.obj("tls"))
         if (obj.contains("transport")) transport.parseFromJson(obj.obj("transport"))
         if (obj.contains("multiplex")) multiplex.parseFromJson(obj.obj("multiplex"))
@@ -105,6 +105,8 @@ class Trojan : Outbound("trojan") {
         if (password.isNotEmpty()) url.setUserName(password)
         // a link without security comes back with TLS on
         if (tls.enabled) url.addQueryItems(tls.exportToLink()) else url.addQueryItem("security", "none")
+        // Without a name parseFromLink would take the host, while this profile uses the server address.
+        if (tls.nameFromLinkHost(server, transport.sentHost(), true).isNotEmpty()) url.addQueryItem("sni", server)
         if (transport.type.isNotEmpty()) url.addQueryItems(transport.exportToLink(tls.enabled))
         url.addQueryItems(multiplex.exportToLink())
         url.addQueryItems(baseLinkQuery())

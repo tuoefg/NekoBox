@@ -15,7 +15,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.OnBackPressedCallback
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -32,7 +32,7 @@ import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.databinding.ItemJsonProblemBinding
 import io.nekohasekai.sagernet.databinding.LayoutJsonEditorBinding
 import io.nekohasekai.sagernet.ktx.Logs
-import io.nekohasekai.sagernet.ui.ThemedActivity
+import io.nekohasekai.sagernet.ui.EditorActivity
 import io.nekohasekai.sagernet.ui.json.engine.JsonFormatter
 import io.nekohasekai.sagernet.ui.json.engine.JsonIssue
 import io.nekohasekai.sagernet.ui.json.engine.JsonSpan
@@ -57,7 +57,7 @@ import kotlin.math.max
  * profile cache or, with [EXTRA_USE_CONFIG_STORE], of the configuration store, and writes it back formatted on Apply.
  * Syntax errors block saving; schema problems only ask ("save anyway?").
  */
-class JsonEditorActivity : ThemedActivity() {
+class JsonEditorActivity : EditorActivity() {
 
     companion object {
         const val EXTRA_KEY = "key"
@@ -73,6 +73,9 @@ class JsonEditorActivity : ThemedActivity() {
         /** [JsonRelaxations]. */
         const val EXTRA_RELAXATIONS = "relaxations"
         const val EXTRA_TITLE = "title"
+
+        /** Shown over the editor while the document is blank. */
+        const val EXTRA_HINT = "hint"
 
         private const val STATE_TEXT = "text"
         private const val STATE_BASELINE = "baseline"
@@ -93,6 +96,7 @@ class JsonEditorActivity : ThemedActivity() {
             requireObject: Boolean = true,
             relaxations: JsonRelaxations? = null,
             title: CharSequence? = null,
+            hint: CharSequence? = null,
         ): Intent = Intent(context, JsonEditorActivity::class.java).apply {
             putExtra(EXTRA_KEY, key)
             putExtra(EXTRA_USE_CONFIG_STORE, useConfigStore)
@@ -101,6 +105,7 @@ class JsonEditorActivity : ThemedActivity() {
             putExtra(EXTRA_REQUIRE_OBJECT, requireObject)
             if (relaxations != null) putExtra(EXTRA_RELAXATIONS, relaxations)
             if (title != null) putExtra(EXTRA_TITLE, title)
+            if (hint != null) putExtra(EXTRA_HINT, hint)
         }
     }
 
@@ -138,18 +143,14 @@ class JsonEditorActivity : ThemedActivity() {
 
         binding = LayoutJsonEditorBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        setSupportActionBar(findViewById(R.id.toolbar))
-        supportActionBar?.apply {
-            title = intent.getCharSequenceExtra(EXTRA_TITLE) ?: getString(R.string.json_editor)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_navigation_close)
-        }
+        setUpToolbar(intent.getCharSequenceExtra(EXTRA_TITLE) ?: getString(R.string.json_editor))
         // the keyboard or the navigation bar below the symbol bar; the app bar pads the top itself
         binding.jsonRoot.applyInsetPadding(bottom = true, ime = true)
-        binding.editor.applyInsetMargin(horizontal = true)
+        binding.editorFrame.applyInsetMargin(horizontal = true)
         binding.status.applyInsetPadding(horizontal = true)
         binding.symbolScroll.applyInsetPadding(horizontal = true)
 
+        binding.hint.text = intent.getCharSequenceExtra(EXTRA_HINT)
         setupEditor()
         setupSymbols()
         binding.status.setOnClickListener { showProblems() }
@@ -162,10 +163,7 @@ class JsonEditorActivity : ThemedActivity() {
             baseline = load()
             editor.setText(baseline)
         }
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() = close()
-        })
+        updateHint()
 
         validate()
         loadSchema()
@@ -216,6 +214,7 @@ class JsonEditorActivity : ThemedActivity() {
             handler.removeCallbacks(revalidate)
             handler.postDelayed(revalidate, DEBOUNCE_MS)
             updateUndoRedo()
+            updateHint()
         }
         editor.subscribeEvent(SelectionChangeEvent::class.java) { _, _ -> updateStatus() }
     }
@@ -262,7 +261,7 @@ class JsonEditorActivity : ThemedActivity() {
                 }
                 val validator = SchemaStore.validator(schema, schemaRoots)?.also { relaxations.applyTo(it) }
                 val tags = if (useConfigStore) GENERATED_TAGS else emptyMap()
-                validator to SchemaCompletion(schema, schemaRoots, relaxations.typeAliases, tags)
+                validator to SchemaCompletion(schema, schemaRoots, relaxations.typeAliases, relaxations.versionAliases, tags)
             }
             if (loaded == null) {
                 schemaUnavailable = true
@@ -372,7 +371,7 @@ class JsonEditorActivity : ThemedActivity() {
         editor.setSelection(0, 0)
     }
 
-    private fun save() {
+    override fun save() {
         val text = editor.text.toString()
         if (text == baseline) {
             finish()
@@ -415,24 +414,15 @@ class JsonEditorActivity : ThemedActivity() {
     }
 
     private fun store(value: String) {
-        if (useConfigStore) DataStore.configurationStore.putString(key, value)
-        else DataStore.profileCacheStore.putString(key, value)
-        setResult(RESULT_OK)
+        if (value != baseline) {
+            if (useConfigStore) DataStore.configurationStore.putString(key, value)
+            else DataStore.profileCacheStore.putString(key, value)
+            setResult(RESULT_OK)
+        }
         finish()
     }
 
-    private fun close() {
-        if (editor.text.toString() == baseline) {
-            finish()
-            return
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.unsaved_changes_prompt)
-            .setPositiveButton(R.string.save) { _, _ -> save() }
-            .setNegativeButton(R.string.discard) { _, _ -> finish() }
-            .setNeutralButton(android.R.string.cancel, null)
-            .show()
-    }
+    override val unsaved get() = editor.text.toString() != baseline
 
     private fun alert(message: String) {
         MaterialAlertDialogBuilder(this)
@@ -520,9 +510,8 @@ class JsonEditorActivity : ThemedActivity() {
         return true
     }
 
-    override fun onSupportNavigateUp(): Boolean {
-        close()
-        return true
+    private fun updateHint() {
+        binding.hint.isVisible = binding.hint.text.isNotEmpty() && editor.text.isBlank()
     }
 
     private fun updateUndoRedo() {

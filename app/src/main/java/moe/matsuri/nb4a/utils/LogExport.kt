@@ -3,7 +3,6 @@ package moe.matsuri.nb4a.utils
 import android.content.Context
 import android.os.Build
 import io.nekohasekai.sagernet.BuildConfig
-import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
@@ -18,11 +17,13 @@ import java.util.TimeZone
 
 /**
  * "Share logs" / "Save logs…" and the crash report: one text file with an allowlisted header (after the desktop's
- * diagnostics client.json), core.log, the previous service session and the app's logcat, optionally redacted.
+ * diagnostics client.json), core.log, the previous service session, the core's last fatal errors and the app's logcat,
+ * optionally redacted.
  */
 object LogExport {
 
     private const val LOGCAT_LINES = 2000
+    private const val CRASH_BYTES = 1024 * 1024
     private const val MAX_AGE_MS = 24 * 60 * 60 * 1000L
 
     // Non-secret settings only; values such as DNS URLs, inbound credentials or API secrets never leave the device.
@@ -32,11 +33,12 @@ object LogExport {
         SettingsRegistry.DOMAIN_STRATEGY, SettingsRegistry.OUTBOUND_DOMAIN_STRATEGY, SettingsRegistry.FAKEDNS,
         SettingsRegistry.ENABLE_DNS_ROUTING, SettingsRegistry.USE_DNS_OBJECT, SettingsRegistry.ENABLE_STATS,
         SettingsRegistry.LOG_LEVEL, SettingsRegistry.XRAY_LOG_LEVEL, SettingsRegistry.MUX_DEFAULT_ON,
-        SettingsRegistry.XRAY_MUX_DEFAULT_ON, SettingsRegistry.FRAGMENT_DEFAULT_ON,
+        SettingsRegistry.XRAY_MUX_DEFAULT_ON, SettingsRegistry.FRAGMENT_DEFAULT_METHOD,
         SettingsRegistry.FRAGMENT_IMPLEMENTATION, SettingsRegistry.TLS_TRICKS_DEFAULT_ON,
         SettingsRegistry.UTLS_FINGERPRINT, SettingsRegistry.NET_USE_PROXY, SettingsRegistry.EXIT_THROUGH,
-        SettingsRegistry.CURRENT_ROUTE_ID,
-    ).map { it.key } + listOf(Key.PROXY_APPS, Key.BYPASS_MODE, Key.METERED_NETWORK, Key.ALLOW_BYPASS)
+        SettingsRegistry.CURRENT_ROUTE_ID, SettingsRegistry.PROXY_APPS, SettingsRegistry.BYPASS_MODE,
+        SettingsRegistry.BLOCK_EXCLUDED_APPS, SettingsRegistry.METERED_NETWORK, SettingsRegistry.ALLOW_BYPASS,
+    )
 
     fun fileName(): String = "throne-log-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
 
@@ -61,6 +63,12 @@ object LogExport {
             if (CoreLog.previousFile.exists()) {
                 section(out, "core.log.prev (previous service session)", String(CoreLog.readPrevious()), redactor)
             }
+            val crashTime = SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.US)
+            for (crash in listOf(CoreLog.crashFile, CoreLog.previousCrashFile)) {
+                if (crash.length() == 0L) continue
+                val title = "${crash.name} (core fatal error, ${crashTime.format(Date(crash.lastModified()))})"
+                section(out, title, String(CoreLog.readHead(crash, CRASH_BYTES)), redactor)
+            }
             section(out, "logcat (this app, last $LOGCAT_LINES lines)", logcat(), redactor)
         }
         return file
@@ -77,8 +85,8 @@ object LogExport {
     private fun header(context: Context, redact: Boolean, hideDestinations: Boolean): String {
         val utc = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val store = DataStore.configurationStore
-        val settings = SETTINGS.joinToString(", ") { key ->
-            "$key=${runCatching { store.getString(key) }.getOrNull() ?: SettingsRegistry.defaultOf(key) ?: ""}"
+        val settings = SETTINGS.joinToString(", ") {
+            "${it.key}=${runCatching { store.getString(it.key) }.getOrNull() ?: it.encodedDefault}"
         }
         val profileType = runCatching { ProfileManager.getProfile(DataStore.selectedProxy)?.type }.getOrNull() ?: "none"
         val buildType = if (BuildConfig.DEBUG) "debug" else "release"

@@ -19,6 +19,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.nekohasekai.sagernet.Action
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.bg.autoselector.AutoSelectorProfiles
+import io.nekohasekai.sagernet.bg.proto.CoreConfigs
+import io.nekohasekai.sagernet.bg.test.ServiceCatalog
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.GroupRepo
 import io.nekohasekai.sagernet.database.ProfileManager
@@ -28,15 +30,20 @@ import io.nekohasekai.sagernet.databinding.LayoutAutoSelectorTierBinding
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
 import io.nekohasekai.sagernet.ktx.runOnMainDispatcher
+import io.nekohasekai.sagernet.ktx.tryToShow
+import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.config.AutoSelectorPlan
 import io.nekohasekai.sagernet.outbound.config.AutoSelectorPlanner
-import io.nekohasekai.sagernet.outbound.config.AutoSelectorSkip
+import io.nekohasekai.sagernet.outbound.config.ProfileGroup
+import io.nekohasekai.sagernet.outbound.config.ProfileProvider
+import io.nekohasekai.sagernet.outbound.config.startPath
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.jsonObjectOf
 import io.nekohasekai.sagernet.outbound.types.AutoSelector
 import io.nekohasekai.sagernet.outbound.types.AutoSelectorChecks
 import io.nekohasekai.sagernet.ui.ValidationForm
+import io.nekohasekai.sagernet.ui.test.ServiceCheckSelector
 import io.nekohasekai.sagernet.validation.Validation
 import java.util.Collections
 import kotlinx.coroutines.Dispatchers
@@ -64,12 +71,13 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
 
         /** The "Add tier" row; the cache holds the edited tiers under it as `{"tiers":[…]}` ([AutoSelector.tiers] is not a binding). */
         const val KEY_TIERS = "tiers"
+        const val KEY_SERVICES = "serviceFilter"
         const val STATE_ADVANCED = "autoselAdvancedExpanded"
         val ADVANCED_CATEGORIES =
             listOf("autoselMembership", "autoselHealth", "autoselSwitching", "autoselBalancing", "autoselEndpoints")
 
         /** The fields refreshPlanSummary reads. */
-        val PLAN_KEYS = setOf(KEY_GIDS, "nameFilter", "countryFilter", "buildLimit", KEY_STRATEGY, KEY_TIERS)
+        val PLAN_KEYS = setOf(KEY_GIDS, "nameFilter", "countryFilter", KEY_SERVICES, "buildLimit", KEY_STRATEGY, KEY_TIERS)
 
         /** Top-level rows are this far apart in order, so the tier rows fit between the strategy and "Add tier". */
         const val ROW_ORDER_GAP = 1000
@@ -106,6 +114,7 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         pbm.text("nameFilter")
         pbm.bool("balance")
         pbm.text("countryFilter")
+        pbm.text(KEY_SERVICES)
         pbm.bool("interruptOnSwitch")
         pbm.text(KEY_STRATEGY)
         pbm.bool("passive")
@@ -157,24 +166,29 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         pbm.fromCacheAll(this)
         gids = checkedGroups(gids)
         tiers = cachedTiers()
-        nameFilter = nameFilter.trim()
-        countryFilter = countryFilter.trim()
-        testURL = testURL.trim()
-        connectivityURL = connectivityURL.trim()
         pinnedID = pinnedId
+        normalize()
         val id = DataStore.editingId
-        // The runtime writes these while the editor is open (after a start and after a ranking).
+        val eligible = planner(this).rankingCandidates(id, this).toHashSet()
+        // The runtime writes these while the editor is open (after a start and after a ranking), so they come last.
         if (id > 0) AutoSelectorProfiles.load(id)?.let { stored ->
             pool = stored.pool
             poolRankedAt = stored.poolRankedAt
             lastBuilt = stored.lastBuilt
             lastBuiltAt = stored.lastBuiltAt
-            history = stored.history
         }
-        normalize()
         // The pool is a ranking, so a filter change can leave entries that no longer qualify.
-        val eligible = AutoSelectorPlanner(SettingsMapper.selectorStore()).rankingCandidates(id, this).toHashSet()
         pool = pool.filterTo(ArrayList()) { it in eligible }
+    }
+
+    /** Plans as a start of [selector], the one being edited, does. */
+    private fun planner(selector: AutoSelector): AutoSelectorPlanner {
+        val group = CoreConfigs.group(DataStore.editingGroup)
+        val edited = object : ProfileProvider {
+            override fun get(id: Long): Outbound = selector
+            override fun groupOf(id: Long): ProfileGroup? = group
+        }
+        return AutoSelectorPlanner(SettingsMapper.selectorStore(), surround = edited.startPath(DataStore.editingId).surround)
     }
 
     /** serialize() runs the planner and reads the database, so Validate gets the screen's fields on a plain copy. */
@@ -184,10 +198,6 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         pbm.fromCacheAll(copy)
         copy.gids = checkedGroups(copy.gids)
         copy.tiers = cachedTiers()
-        copy.nameFilter = copy.nameFilter.trim()
-        copy.countryFilter = copy.countryFilter.trim()
-        copy.testURL = copy.testURL.trim()
-        copy.connectivityURL = copy.connectivityURL.trim()
         return copy
     }
 
@@ -225,6 +235,7 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         renumberRows()
         setupGroups()
         setupTexts()
+        setupServices()
         for (field in intFields) setupInt(field)
         findPreference<ListPreference>(KEY_STRATEGY)?.summaryProvider = Preference.SummaryProvider<ListPreference> {
             getString(
@@ -341,6 +352,50 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
             if (direct.isBlank()) getString(R.string.autosel_connectivity_url_none)
             else getString(R.string.autosel_connectivity_url_empty, direct)
         }
+    }
+
+    /** "Only reaching": the chosen services by name, a tap opens the service list. */
+    private fun PreferenceFragmentCompat.setupServices() {
+        findPreference<Preference>(KEY_SERVICES)?.setOnPreferenceClickListener {
+            ServiceCheckSelector.withCatalog(this@AutoSelectorSettingsActivity, ::pickServices)
+            true
+        }
+        val catalog = ServiceCatalog.saved()
+        showServices(catalog)
+        // An imported filter before the first check on this device: only :bg can name its services.
+        if (catalog == null && chosenServices().isNotEmpty()) {
+            lifecycleScope.launch { ServiceCheckSelector.described()?.let(::showServices) }
+        }
+    }
+
+    private fun chosenServices(): MutableList<String> =
+        DataStore.profileCacheStore.getString(KEY_SERVICES).orEmpty().lines().filterTo(ArrayList()) { it.isNotEmpty() }
+
+    /** The names in definition order, then the ids [catalog] does not list. */
+    private fun showServices(catalog: ServiceCatalog?) {
+        val chosen = chosenServices()
+        val listed = catalog?.checks.orEmpty().filter { it.id in chosen }.distinctBy { it.id }
+        val names = listed.map { it.name } + (chosen - listed.mapTo(HashSet()) { it.id })
+        fragment?.findPreference<Preference>(KEY_SERVICES)?.summary =
+            names.joinToString(getString(R.string.autosel_list_separator)).ifEmpty { getString(R.string.autosel_service_filter_empty) }
+    }
+
+    private fun pickServices(catalog: ServiceCatalog) {
+        val chosen = chosenServices()
+        val (view, boxes) = ServiceCheckSelector.checkList(this, catalog) { it in chosen }
+        fun choose(ids: List<String>) {
+            if (ids != chosen) DataStore.profileCacheStore.putString(KEY_SERVICES, ids.joinToString("\n"))
+            showServices(catalog)
+        }
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.autosel_service_filter)
+            .setView(view)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                choose(catalog.checks.map { it.id }.distinct().filter { boxes[it]?.isChecked == true })
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        if (chosen.isNotEmpty()) builder.setNeutralButton(R.string.confirm_clear) { _, _ -> choose(emptyList()) }
+        builder.create().tryToShow()
     }
 
     /** A spin box: numbers only, out-of-range input clamped, the unit and the special 0 text in the summary. */
@@ -548,11 +603,7 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
             try {
                 ensureEditingOutbound().pinnedID = -1
                 if (id <= 0) return@runOnDefaultDispatcher
-                val stored = AutoSelectorProfiles.load(id) ?: return@runOnDefaultDispatcher
-                if (stored.pinnedID >= 0) {
-                    stored.pinnedID = -1
-                    AutoSelectorProfiles.save(id, stored)
-                }
+                AutoSelectorProfiles.update(id) { it.pinnedID = -1 } ?: return@runOnDefaultDispatcher
                 val release = Intent(Action.AUTO_SELECTOR_AUTOMATIC).putExtra(Action.EXTRA_PROFILE_ID, id)
                 sendBroadcast(release.setPackage(packageName))
             } catch (e: Exception) {
@@ -572,6 +623,7 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         preview.gids = checkedGroups(preview.gids)
         preview.nameFilter = store.getString("nameFilter").orEmpty().trim()
         preview.countryFilter = store.getString("countryFilter").orEmpty().trim()
+        preview.serviceFilter = chosenServices()
         store.getString("buildLimit")?.trim()?.toIntOrNull()?.let { preview.buildLimit = it }
         store.getString(KEY_STRATEGY)?.let { preview.strategy = it }
         preview.tiers = cachedTiers()
@@ -580,7 +632,7 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         planJob = lifecycleScope.launch {
             delay(150)
             val plan = withContext(Dispatchers.IO) {
-                runCatching { AutoSelectorPlanner(SettingsMapper.selectorStore()).plan(selectorId, preview) }
+                runCatching { planner(preview).plan(selectorId, preview) }
                     .onFailure { Logs.w(it) }.getOrNull()
             } ?: return@launch
             row.summary = describe(plan)
@@ -588,15 +640,8 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
     }
 
     private fun describe(plan: AutoSelectorPlan): String {
-        if (!plan.ok) {
-            return getString(
-                when {
-                    plan.groups.isNotEmpty() -> R.string.autosel_error_no_members
-                    plan.missingGroups > 0 -> R.string.autosel_error_no_group
-                    else -> R.string.autosel_error_no_tracked_group
-                }
-            )
-        }
+        if (!plan.ok) return plan.error
+        val separator = getString(R.string.autosel_list_separator)
         val lines = ArrayList<String>()
         lines.add(
             if (plan.groups.size > 1) {
@@ -605,7 +650,6 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
                 getString(R.string.autosel_plan_counts, plan.eligible, plan.membersInGroup, plan.build.size)
             }
         )
-        val separator = getString(R.string.autosel_list_separator)
         if (plan.tierBuilt.isNotEmpty()) {
             val rest = plan.tierBuilt.size - 1
             val counts = ArrayList<String>()
@@ -627,35 +671,13 @@ class AutoSelectorSettingsActivity : BindingSettingsActivity<AutoSelector>() {
         if (plan.missingGroups > 0) {
             lines.add(resources.getQuantityString(R.plurals.autosel_plan_missing_groups, plan.missingGroups, plan.missingGroups))
         }
-        if (plan.skipped.isNotEmpty()) {
-            val reasons = plan.skipped.joinToString(separator) { (skip, count) ->
-                getString(R.string.autosel_plan_skip_item, count, getString(skipText(skip)))
-            }
-            lines.add(getString(R.string.autosel_plan_skipped, reasons))
-        }
+        if (plan.skipped.isNotEmpty()) lines.add(getString(R.string.autosel_plan_skipped, plan.skipReasons()))
         if (plan.truncated) {
             val text = if (plan.tierBuilt.isNotEmpty()) R.string.autosel_plan_truncated_tiers else R.string.autosel_plan_truncated
-            lines.add(getString(text, plan.poolCapUsed))
+            lines.add(getString(text, AutoSelector.POOL_CAP))
         }
         if (plan.rankedByTest > 0) lines.add(getString(R.string.autosel_plan_reused, plan.rankedByTest))
         if (plan.needsRanking) lines.add(getString(R.string.autosel_plan_needs_ranking))
         return lines.joinToString(" ")
-    }
-
-    /** AutoSelectorSkipReason (AutoSelectorPlan.cpp:225-243). */
-    @StringRes
-    private fun skipText(skip: AutoSelectorSkip): Int = when (skip) {
-        AutoSelectorSkip.Missing -> R.string.autosel_skip_missing
-        AutoSelectorSkip.MetaType -> R.string.autosel_skip_meta
-        AutoSelectorSkip.CoreTransitions -> R.string.autosel_skip_core_transitions
-        AutoSelectorSkip.ExtraCore -> R.string.autosel_skip_extra_core
-        AutoSelectorSkip.FullConfig -> R.string.autosel_skip_full_config
-        AutoSelectorSkip.Malformed -> R.string.autosel_skip_malformed
-        AutoSelectorSkip.Tailscale -> R.string.autosel_skip_tailscale
-        AutoSelectorSkip.ManagementEndpoint -> R.string.autosel_skip_management
-        AutoSelectorSkip.NameFilter -> R.string.autosel_skip_name
-        AutoSelectorSkip.CountryFilter -> R.string.autosel_skip_country
-        AutoSelectorSkip.XrayFullChained -> R.string.autosel_skip_xray_chained
-        AutoSelectorSkip.Unsupported -> R.string.autosel_skip_unsupported
     }
 }

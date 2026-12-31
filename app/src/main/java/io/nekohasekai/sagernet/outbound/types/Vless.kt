@@ -6,6 +6,7 @@ import io.nekohasekai.sagernet.outbound.import.ClashProxy
 import io.nekohasekai.sagernet.outbound.BuildResult
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.QtStrings
+import io.nekohasekai.sagernet.outbound.importPacketEncoding
 import io.nekohasekai.sagernet.outbound.vPacketEncoding
 import io.nekohasekai.sagernet.outbound.common.Multiplex
 import io.nekohasekai.sagernet.outbound.common.OUTBOUND_NETWORKS
@@ -32,15 +33,6 @@ val vlessFlows = listOf("xtls-rprx-vision")
 private fun vlessImportFlow(raw: String): String {
     val value = QtStrings.trimmed(raw).lowercase()
     return if (value == "none") "" else value
-}
-
-/** Throne's own links write none for the empty encoding. */
-private fun vlessImportPacketEncoding(raw: String): String {
-    val value = QtStrings.trimmed(raw)
-    if (value == "none") return ""
-    if (value in vPacketEncoding) return value
-    ParseDiag.warn("packet_encoding", vtr(R.string.validation_vmess_packet_encoding_unknown), value)
-    return ""
 }
 
 /** No flow is the core's default; an unknown one stops it and a misplaced Vision fails every connection. */
@@ -92,8 +84,9 @@ class Vless : Outbound("vless") {
         flow = vlessImportFlow(q.valueFully("flow"))
         transport.parseFromLink(url)
         tls.parseFromLink(url)
+        tls.nameFromLinkHost(server, transport.linkHost(q), true).let { if (it.isNotEmpty()) tls.server_name = it }
         val packetEncoding = q.valueFully("packetEncoding")
-        packet_encoding = if (packetEncoding.isEmpty()) "xudp" else vlessImportPacketEncoding(packetEncoding)
+        packet_encoding = if (packetEncoding.isEmpty()) "xudp" else importPacketEncoding(packetEncoding)
         multiplex.parseFromLink(url)
         dropUnusableVlessFlow(this)
         return !(uuid.isEmpty() || server.isEmpty())
@@ -111,9 +104,8 @@ class Vless : Outbound("vless") {
         val encoding = QtStrings.trimmed(proxy.string("packet-encoding"))
         val packetAddr = encoding == "packetaddr" || encoding == "packet" || (proxy.bool("packet-addr") && !proxy.bool("xudp"))
         packet_encoding = if (packetAddr) "packetaddr" else "xudp"
-        // Only an explicit udp: false turns UDP off; see ClashProxy.hasUdp.
-        if (proxy.hasUdp && !proxy.bool("udp")) network = "tcp"
-        tls.parseFromClash(node, clashTlsOn(proxy))
+        if (proxy.tcpOnly) network = "tcp"
+        tls.parseFromClash(proxy, clashTlsOn(proxy))
         transport.parseFromClash(proxy)
         multiplex.parseFromClash(proxy)
         dropUnusableVlessFlow(this)
@@ -127,13 +119,13 @@ class Vless : Outbound("vless") {
         if (obj.contains("uuid")) uuid = obj.string("uuid")
         if (obj.contains("flow")) flow = obj.string("flow")
         if (obj.contains("packet_encoding")) packet_encoding = obj.string("packet_encoding")
-        if (obj.contains("network")) network = if (ParseDiag.active()) importOutboundNetwork(obj["network"]) else obj.string("network")
+        if (obj.contains("network")) network = importOutboundNetwork(obj["network"])
         if (obj.contains("tls")) tls.parseFromJson(obj.obj("tls"))
         if (obj.contains("transport")) transport.parseFromJson(obj.obj("transport"))
         if (obj.contains("multiplex")) multiplex.parseFromJson(obj.obj("multiplex"))
         if (ParseDiag.active()) {
             flow = vlessImportFlow(flow)
-            packet_encoding = vlessImportPacketEncoding(packet_encoding)
+            packet_encoding = importPacketEncoding(packet_encoding)
             dropUnusableVlessFlow(this)
         }
         return true
@@ -150,6 +142,8 @@ class Vless : Outbound("vless") {
         url.addQueryItem("encryption", "none")
         if (flow.isNotEmpty()) url.addQueryItem("flow", flow)
         url.addQueryItems(tls.exportToLink())
+        // Without a name parseFromLink would take the host, while this profile uses the server address.
+        if (tls.nameFromLinkHost(server, transport.sentHost(), true).isNotEmpty()) url.addQueryItem("sni", server)
         url.addQueryItems(transport.exportToLink(tls.enabled))
         url.addQueryItems(multiplex.exportToLink())
         url.addQueryItem("packetEncoding", packet_encoding.ifEmpty { "none" })

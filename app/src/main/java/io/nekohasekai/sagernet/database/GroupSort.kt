@@ -359,7 +359,7 @@ object GroupSort {
             return when {
                 method == GroupSortMethod.BY_TYPE -> SortKey(text = profile.outbound.displayType())
                 method == GroupSortMethod.BY_NAME -> SortKey(text = profile.outbound.name)
-                method == GroupSortMethod.BY_ADDRESS -> SortKey(text = profile.outbound.displayAddress())
+                method == GroupSortMethod.BY_ADDRESS -> SortKey(text = profile.displayAddress())
                 method == GroupSortMethod.BY_SECURITY -> profile.outbound.effectiveSecurity(skipCert).let {
                     SortKey(level = it.level.ordinal, text = it.transport + it.label)
                 }
@@ -434,12 +434,13 @@ object GroupSort {
 
     /**
      * Group.cpp latencyForSort: measured profiles first, then failures, then untested and no-network ones. A Connect
-     * OK tunnel works without a latency, so it leads the failures (the desktop mixes it into them).
+     * OK tunnel works without a latency, so it leads the failures (the desktop mixes it into them), then a stall.
      */
     @JvmStatic
     fun latencyKey(latency: Int): Int = when {
         !ProxyEntity.hasLatencyResult(latency) -> 100000
-        latency == ProxyEntity.LATENCY_CONNECT_ONLY -> 99998
+        latency == ProxyEntity.LATENCY_CONNECT_ONLY -> 99997
+        latency == ProxyEntity.LATENCY_STALLED -> 99998
         latency < 0 -> 99999
         else -> latency
     }

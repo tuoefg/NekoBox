@@ -5,7 +5,6 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
-import androidx.activity.addCallback
 import androidx.core.text.buildSpannedString
 import androidx.core.text.color
 import androidx.core.view.ViewCompat
@@ -23,13 +22,14 @@ import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.RouteManager
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.ktx.FixedLinearLayoutManager
+import io.nekohasekai.sagernet.outbound.common.TLS_FRAGMENT_SEGMENT
 import io.nekohasekai.sagernet.route.OutboundIds
 import io.nekohasekai.sagernet.route.RouteRule
 import io.nekohasekai.sagernet.route.RuleIssue
 import io.nekohasekai.sagernet.route.RuleSetCatalog
 import io.nekohasekai.sagernet.route.RuleType
 import io.nekohasekai.sagernet.ui.AppListActivity
-import io.nekohasekai.sagernet.ui.ThemedActivity
+import io.nekohasekai.sagernet.ui.EditorActivity
 import io.nekohasekai.sagernet.ui.ValidationForm
 import io.nekohasekai.sagernet.ui.WifiPermissionFlow
 import io.nekohasekai.sagernet.ui.profile.multilineInput
@@ -52,7 +52,7 @@ import moe.matsuri.nb4a.ui.SimpleMenuPreference
  * as [EXTRA_RULE] (RouteJson) with its list position [EXTRA_INDEX] (-1 for a new rule) and goes back the same way
  * with RESULT_OK, or [RESULT_DELETE]. Fields are bound to the profile cache store by their member names.
  */
-class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPreferenceDataStoreChangeListener {
+class RouteRuleActivity : EditorActivity(R.layout.layout_config_settings), OnPreferenceDataStoreChangeListener {
 
     companion object {
         const val EXTRA_RULE = "rule"
@@ -64,53 +64,23 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
         private const val KEY_ADVANCED_TOGGLE = "advancedToggle"
         private const val KEY_ADVANCED_CATEGORY = "advancedCategory"
 
-        /** The Fragment TLS menu (RouteRuleEditor fragmentCombo): its value holds both flags as bits. */
-        private const val KEY_FRAGMENT = "tls_fragment"
-        private const val FRAGMENT_HANDSHAKE = 1
-        private const val FRAGMENT_RECORDS = 2
-        private const val FRAGMENT_BOTH = 3
-
-        private val TEXT_KEYS = listOf(
-            "name", "action", "outbound_id", "reject_method", "strategy", "network", "protocol", "ip_version",
-            "override_address", "override_port", "tls_fragment_fallback_delay",
-        )
+        /** The attributes with a row of their own, besides the rule's name. */
+        private val ROWS = RouteRule.ATTRIBUTES.filter { it.label != 0 }
+        private val LIST_KEYS = ROWS.filter { it.isList }.map { it.name }
 
         /** The single-value rows that show their own issues; the action row carries the whole-rule ones. */
-        private val SCALAR_KEYS = TEXT_KEYS - setOf("name", "action")
+        private val SCALAR_KEYS = ROWS.filter { !it.isList && !it.isFlag && it.name != "action" }.map { it.name }
 
-        private val LIST_KEYS = listOf(
-            "domain_suffix", "domain", "ip_cidr", "rule_set", "package_name", "network_type", "domain_keyword",
-            "domain_regex", "source_ip_cidr", "port", "port_range", "source_port", "source_port_range", "inbound",
-            "package_name_regex", "process_name", "process_path", "process_path_regex", "wifi_ssid", "wifi_bssid",
-        )
-        private val BOOL_KEYS = listOf(
-            "sniff_override_dest", "ip_is_private", "source_ip_is_private", "invert", "no_drop", "network_is_expensive",
-        )
-
-        /** The members inside the collapsed group. */
-        private val ADVANCED_KEYS = listOf(
-            "domain_keyword", "domain_regex", "ip_is_private", "source_ip_cidr", "source_ip_is_private", "port",
-            "port_range", "source_port", "source_port_range", "network", "protocol", "ip_version", "inbound", "invert",
-            "override_address", "override_port", KEY_FRAGMENT, "tls_fragment_fallback_delay",
-            "no_drop", "package_name_regex", "process_name", "process_path", "process_path_regex",
-            "network_is_expensive", "wifi_ssid", "wifi_bssid",
-        )
-
-        /** Android names apps by package, never by process: these show only when a desktop rule brought a value. */
-        private val DESKTOP_ONLY_KEYS = listOf("process_name", "process_path", "process_path_regex")
-
-        /** The row that shows [attr]: both fragment flags are on the Fragment TLS menu. */
-        private fun rowOf(attr: String): String = if (attr == "tls_record_fragment") KEY_FRAGMENT else attr
-
-        private fun fragmentMode(handshake: Boolean, records: Boolean): Int =
-            (if (handshake) FRAGMENT_HANDSHAKE else 0) or (if (records) FRAGMENT_RECORDS else 0)
-
-        private fun cachedFragmentMode(): Int = DataStore.profileCacheStore.getString(KEY_FRAGMENT)?.toIntOrNull() ?: 0
+        /**
+         * Shown only when a desktop rule brought a value: Android names apps by package, never by process, and keeps
+         * the gateway's MAC address from apps.
+         */
+        private val DESKTOP_ONLY_KEYS = listOf("process_name", "process_path", "process_path_regex", "gateway_mac_address")
     }
 
     private val pbm = PreferenceBindingManager().apply {
-        for (key in TEXT_KEYS + LIST_KEYS) text(key)
-        for (key in BOOL_KEYS) bool(key)
+        text("name")
+        for (row in ROWS) if (row.isFlag) bool(row.name) else text(row.name)
     }
 
     private lateinit var rule: RouteRule
@@ -118,7 +88,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
     private var loaded = false
     private var advancedExpanded = false
 
-    /** RouteRuleEditor Stash::fragmentDelay: the fallback delay a Fragment TLS choice without the handshake cleared. */
+    /** RouteRuleEditor Stash::fragmentDelay: the fallback delay a TLS fragment choice other than segment cleared. */
     private var fragmentDelay = ""
 
     /** Every server profile as (id, "[group] name"). */
@@ -149,19 +119,21 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setSupportActionBar(findViewById(R.id.toolbar))
-        supportActionBar?.apply {
-            setTitle(R.string.route_rule_title)
-            setDisplayHomeAsUpEnabled(true)
-            setHomeAsUpIndicator(R.drawable.ic_navigation_close)
-        }
+        closeRestoredDialog()
+        setUpToolbar(getString(R.string.route_rule_title))
         rule = RouteJson.ruleFromJson(intent.getStringExtra(EXTRA_RULE))
         index = intent.getIntExtra(EXTRA_INDEX, -1)
         advancedExpanded = savedInstanceState?.getBoolean(STATE_ADVANCED) ?: false
         fragmentDelay = savedInstanceState?.getString(STATE_FRAGMENT_DELAY).orEmpty()
-        onBackPressedDispatcher.addCallback(this) { close() }
 
-        val fresh = savedInstanceState == null
+        // Also for a screen that was left before it had loaded.
+        val fresh = fragment == null
+        if (!fresh && Key.PROFILE_DIRTY !in DataStore.profileCacheStore) {
+            // The process ended in between, and the routing profile that waits for this rule with it.
+            finish()
+            return
+        }
+        restoring = !fresh
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 servers = RouteServers.list()
@@ -171,9 +143,6 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
                 PackageCache.awaitLoadSync()
                 if (fresh) {
                     pbm.writeToCacheAll(rule)
-                    DataStore.profileCacheStore.putString(
-                        KEY_FRAGMENT, fragmentMode(rule.tls_fragment, rule.tls_record_fragment).toString(),
-                    )
                     DataStore.dirty = false
                 }
             }
@@ -182,8 +151,11 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
                 .replace(R.id.settings, RuleFragment())
                 .commitNowAllowingStateLoss()
             DataStore.profileCacheStore.registerChangeListener(this@RouteRuleActivity)
+            askAgain()
         }
     }
+
+    override val unsaved get() = (loaded || restoring) && DataStore.dirty
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -209,13 +181,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
     }
 
     /** The rule as the screen shows it. */
-    private fun editedRule(): RouteRule = rule.copy().also {
-        pbm.fromCacheAll(it)
-        it.name = it.name.trim()
-        val mode = cachedFragmentMode()
-        it.tls_fragment = (mode and FRAGMENT_HANDSHAKE) != 0
-        it.tls_record_fragment = (mode and FRAGMENT_RECORDS) != 0
-    }
+    private fun editedRule(): RouteRule = rule.copy().also(pbm::fromCacheAll)
 
     /** RouteRule::validate of [editedRule], kept until the next change in the cache store. */
     private fun currentIssues(): List<RuleIssue> =
@@ -224,7 +190,9 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
     private fun checkLine(key: String, line: String): RuleIssue? {
         val memo = lineChecks.getOrPut(key) { HashMap() }
         if (memo.containsKey(line)) return memo[line]
-        return RouteRule.checkValue(key, line, catalog).also { memo[line] = it }
+        val issue = RouteRule.checkValue(key, line, catalog)
+        // A disabled rule only warns, as in RouteRule.editorIssues.
+        return (if (rule.disabled) issue?.copy(severity = Severity.Warning) else issue).also { memo[line] = it }
     }
 
     private fun setListValue(key: String, values: List<String>) {
@@ -284,7 +252,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.action_apply -> {
-                if (loaded) save()
+                save()
                 return true
             }
 
@@ -297,50 +265,15 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
         return super.onOptionsItemSelected(item)
     }
 
-    override fun onSupportNavigateUp(): Boolean {
-        close()
-        return true
-    }
-
-    private fun close() {
-        if (!loaded || !DataStore.dirty) {
-            finish()
-            return
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.unsaved_changes_prompt)
-            .setPositiveButton(R.string.save) { _, _ -> save() }
-            .setNegativeButton(R.string.discard) { _, _ -> finish() }
-            .setNeutralButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun message(title: Int, text: String) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle(title)
-            .setMessage(text)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
-    }
-
-    private fun save() {
+    override fun save() {
         // RouteItem::accept: errors keep the editor open, warnings never do.
-        if (fragment?.form?.validateAll() == false) return
+        if (!loaded || fragment?.form?.validateAll() == false) return
         val edited = editedRule()
-        lifecycleScope.launch {
-            val unknown = withContext(Dispatchers.IO) {
-                RouteRuleChecks.unknownRuleSets(edited.rule_set, RouteManager.catalog())
-            }
-            if (unknown.isNotEmpty()) {
-                message(R.string.route_rule_invalid_title, getString(R.string.route_rule_unknown_rule_sets, unknown.joinToString(", ")))
-                return@launch
-            }
-            // D11: a desktop simple rule keeps its type only while it still fits it.
-            val type = RuleType.ofId(edited.type)
-            if (type != RuleType.CUSTOM && !edited.fitsType(type)) edited.type = RuleType.CUSTOM.id
-            // RuleProblems made an enabled catch-all rule an error, so the form has refused it already.
-            finishWith(edited)
-        }
+        // D11: a desktop simple rule keeps its type only while it still fits it.
+        val type = RuleType.ofId(edited.type)
+        if (type != RuleType.CUSTOM && !edited.fitsType(type)) edited.type = RuleType.CUSTOM.id
+        // RuleProblems made an enabled catch-all rule an error, so the form has refused it already.
+        finishWith(edited)
     }
 
     private fun finishWith(edited: RouteRule, checkWifi: Boolean = true) {
@@ -368,9 +301,6 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
             setupOutbounds()
             setupActions()
-            for (key in listOf("action", "reject_method", "strategy", "network", "protocol", "ip_version")) {
-                findPreference<SimpleMenuPreference>(key)?.ensureValue()
-            }
             setupFragment()
 
             val multiline = LIST_KEYS - setOf("rule_set", "package_name", "network_type")
@@ -445,8 +375,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
             validation.bind("action") { wholeRuleMessage(Severity.Error) }
             validation.bind("action") { wholeRuleMessage(Severity.Warning) }.warning()
             for (shape in RouteRule.crossChecks()) {
-                val keys = listOf(shape.attr, shape.related).map { rowOf(it) }.distinct()
-                    .filter { findPreference<Preference>(it) != null }
+                val keys = listOf(shape.attr, shape.related).filter { findPreference<Preference>(it) != null }
                 if (keys.isEmpty()) continue
                 validation.addRule(keys, shape.severity) {
                     val issue = host.currentIssues().firstOrNull {
@@ -474,7 +403,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
         /** The form's own notion of a row it checks: shown (or only collapsed) and enabled. */
         private fun rowActive(key: String): Boolean {
-            val pref = (if (key.isEmpty()) null else findPreference<Preference>(rowOf(key))) ?: return false
+            val pref = (if (key.isEmpty()) null else findPreference<Preference>(key)) ?: return false
             return (pref.isShown || collapsedRow(pref)) && pref.isEnabled
         }
 
@@ -489,7 +418,7 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
 
         /** The worst issue on a shown Advanced row, which the collapsed toggle reports like the desktop's tab icons. */
         private fun advancedSeverity(): Severity? {
-            fun advanced(key: String) = rowOf(key).let { it in ADVANCED_KEYS && findPreference<Preference>(it)?.isVisible == true }
+            fun advanced(key: String) = findPreference<Preference>(key)?.let { collapsedRow(it) } == true
             var worst: Severity? = null
             for (issue in host.currentIssues()) {
                 if (!advanced(issue.attr) && !advanced(issue.related)) continue
@@ -579,58 +508,21 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
             pref.value?.let { pref.value = it }
         }
 
-        /**
-         * RouteRuleEditor::setFragment: the core reads the fallback delay only with tls_fragment, so a choice without
-         * the handshake sets the delay aside until one with it is picked.
-         */
+        /** RouteRuleEditor::setFragment: only segment reads the fallback delay, so another choice sets it aside until segment is back. */
         private fun setupFragment() {
-            val pref = findPreference<SimpleMenuPreference>(KEY_FRAGMENT) ?: return
-            pref.summaryProvider = Preference.SummaryProvider<SimpleMenuPreference> { p ->
-                val mode = p.value?.toIntOrNull() ?: 0
-                val lines = arrayListOf(p.entry ?: "")
-                if ((mode and FRAGMENT_HANDSHAKE) != 0) lines.add(getString(R.string.route_rule_tls_fragment_sum))
-                if ((mode and FRAGMENT_RECORDS) != 0) lines.add(getString(R.string.route_rule_tls_record_fragment_sum))
-                lines.joinToString("\n")
-            }
-            pref.setOnPreferenceChangeListener { _, newValue ->
-                val handshake = (((newValue as? String)?.toIntOrNull() ?: 0) and FRAGMENT_HANDSHAKE) != 0
+            findPreference<SimpleMenuPreference>("tls_fragment")?.setOnPreferenceChangeListener { _, newValue ->
+                val segment = newValue == TLS_FRAGMENT_SEGMENT
                 val delay = DataStore.profileCacheStore.getString("tls_fragment_fallback_delay").orEmpty()
                 val delayPref = findPreference<EditTextPreference>("tls_fragment_fallback_delay")
-                if (!handshake && delay.isNotBlank()) {
+                if (!segment && delay.isNotBlank()) {
                     host.fragmentDelay = delay
                     delayPref?.text = ""
-                } else if (handshake && delay.isBlank() && host.fragmentDelay.isNotEmpty()) {
+                } else if (segment && delay.isBlank() && host.fragmentDelay.isNotEmpty()) {
                     delayPref?.text = host.fragmentDelay
                     host.fragmentDelay = ""
                 }
                 true
             }
-        }
-
-        /** RouteRuleEditor::loadFragment: route-options takes only one of them, so it offers both only to a rule that has both. */
-        private fun refreshFragmentEntries(effective: String, mode: Int) {
-            val pref = findPreference<SimpleMenuPreference>(KEY_FRAGMENT) ?: return
-            val count = if (mode == FRAGMENT_BOTH || effective != "route-options") 4 else 3
-            if (pref.entries?.size == count) return
-            val labels = resources.getStringArray(R.array.route_rule_tls_fragment_entries)
-            pref.entries = Array<CharSequence>(count) { labels[it] }
-            pref.entryValues = Array<CharSequence>(count) { it.toString() }
-            pref.value = mode.toString()
-        }
-
-        /** A stored value the menu does not offer (e.g. from a desktop profile) is added so it is not replaced. */
-        private fun SimpleMenuPreference.ensureValue() {
-            val v = value ?: return
-            if (entryValues?.any { it.toString() == v } == true) return
-            val entryList = ArrayList<CharSequence>()
-            val valueList = ArrayList<CharSequence>()
-            entries?.let { entryList.addAll(it) }
-            entryValues?.let { valueList.addAll(it) }
-            entryList.add(v)
-            valueList.add(v)
-            entries = entryList.toTypedArray()
-            entryValues = valueList.toTypedArray()
-            value = v
         }
 
         /** Shows the fields of the chosen action and counts the advanced fields that are set. */
@@ -647,28 +539,21 @@ class RouteRuleActivity : ThemedActivity(R.layout.layout_config_settings), OnPre
             val routes = effective == "route" || effective == "bypass"
             setVisible(action == "route" || action == "bypass", "outbound_id")
             setVisible(effective == "reject", "reject_method", "no_drop")
-            setVisible(effective == "resolve", "strategy")
+            setVisible(effective == "resolve", "strategy", "resolve_route_only")
             setVisible(effective == "sniff", "sniff_override_dest")
             val routeOptions = routes || effective == "route-options"
-            setVisible(routeOptions, "override_address", "override_port", KEY_FRAGMENT)
-            val mode = cachedFragmentMode()
-            refreshFragmentEntries(effective, mode)
-            // A delay left without tls_fragment stays visible, so its warning can be acted on.
-            val delay = (mode and FRAGMENT_HANDSHAKE) != 0 || !store.getString("tls_fragment_fallback_delay").isNullOrBlank()
+            setVisible(routeOptions, "override_address", "override_port", "tls_fragment")
+            // A delay left without segment stays visible, so its warning can be acted on.
+            val delay = store.getString("tls_fragment") == TLS_FRAGMENT_SEGMENT || !store.getString("tls_fragment_fallback_delay").isNullOrBlank()
             setVisible(routeOptions && delay, "tls_fragment_fallback_delay")
             for (key in DESKTOP_ONLY_KEYS) findPreference<Preference>(key)?.isVisible = !store.getString(key).isNullOrBlank()
 
-            val set = ADVANCED_KEYS.count { key ->
-                val pref = findPreference<Preference>(key)
-                when {
-                    pref == null || !pref.isVisible -> false
-                    key == KEY_FRAGMENT -> mode != 0
-                    pref is SwitchPreference -> store.getBoolean(key, false)
-                    else -> !store.getString(key).isNullOrBlank()
-                }
+            val advanced = findPreference<PreferenceCategory>(KEY_ADVANCED_CATEGORY)!!
+            val set = (0 until advanced.preferenceCount).map { advanced.getPreference(it) }.count {
+                it.isVisible && if (it is SwitchPreference) store.getBoolean(it.key, false) else !store.getString(it.key).isNullOrBlank()
             }
             val expanded = host.advancedExpanded
-            findPreference<PreferenceCategory>(KEY_ADVANCED_CATEGORY)?.isVisible = expanded
+            advanced.isVisible = expanded
             findPreference<Preference>(KEY_ADVANCED_TOGGLE)?.apply {
                 title = if (set > 0) getString(R.string.route_rule_advanced_count, set) else getString(R.string.route_rule_advanced)
                 val state = getString(if (expanded) R.string.route_rule_advanced_hide else R.string.route_rule_advanced_show)

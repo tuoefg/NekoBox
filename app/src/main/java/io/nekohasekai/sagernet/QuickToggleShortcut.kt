@@ -25,14 +25,17 @@ import android.content.Intent
 import android.content.pm.ShortcutManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.core.content.getSystemService
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import io.nekohasekai.sagernet.aidl.ISagerNetService
 import io.nekohasekai.sagernet.bg.BaseService
+import io.nekohasekai.sagernet.bg.NetworkActions
 import io.nekohasekai.sagernet.bg.SagerConnection
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.ProfileManager
 
 @Suppress("DEPRECATION")
 class QuickToggleShortcut : Activity(), SagerConnection.Callback {
@@ -61,6 +64,10 @@ class QuickToggleShortcut : Activity(), SagerConnection.Callback {
     }
 
     override fun onServiceConnected(service: ISagerNetService) {
+        if (profileId >= 0L && ProfileManager.getProfile(profileId) == null) {
+            Toast.makeText(this, R.string.autosel_note_missing, Toast.LENGTH_LONG).show()
+            return finish()
+        }
         val state = BaseService.State.values()[service.state]
         when {
             state.canStop -> {
@@ -72,7 +79,7 @@ class QuickToggleShortcut : Activity(), SagerConnection.Callback {
                 }
             }
             state == BaseService.State.Stopped -> {
-                if (profileId >= 0L) DataStore.selectedProxy = profileId
+                if (profileId >= 0L) NetworkActions.pick(profileId)
                 SagerNet.startService()
             }
         }

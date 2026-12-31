@@ -3,6 +3,7 @@ package io.nekohasekai.sagernet.bg.test
 import io.nekohasekai.sagernet.bg.proto.CoreConfig
 import io.nekohasekai.sagernet.outbound.json.JsonInput
 import io.nekohasekai.sagernet.outbound.json.JsonObject
+import io.nekohasekai.sagernet.validation.outboundReferenceTag
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -20,6 +21,9 @@ internal object TestTags {
      * the running config, so it and the stats bar take turns on this instead.
      */
     const val CURRENT = "\u0000current"
+
+    /** Held by every test whose box opens a cache file, which only one box can at a time. */
+    const val CACHE_FILE = "\u0000cache"
 
     private val held = MutableStateFlow<Set<String>>(emptySet())
 
@@ -53,7 +57,7 @@ internal object TestTags {
     }
 
     private fun defaultOutbound(config: JsonObject): String {
-        val routeFinal = config.obj("route").string("final")
+        val routeFinal = outboundReferenceTag(config.obj("route")["final"])
         if (routeFinal.isNotEmpty()) return routeFinal
         val first = config.array("outbounds").firstOrNull() as? JsonObject ?: return "direct"
         return first.string("tag").ifEmpty { "0" }

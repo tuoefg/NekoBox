@@ -33,12 +33,14 @@ import io.nekohasekai.sagernet.bg.test.ChainStepResult
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.ProxyEntity
+import io.nekohasekai.sagernet.database.SettingsMapper
 import io.nekohasekai.sagernet.databinding.LayoutAddEntityBinding
 import io.nekohasekai.sagernet.databinding.LayoutProfileBinding
 import io.nekohasekai.sagernet.ktx.*
-import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.OutboundChecks
+import io.nekohasekai.sagernet.outbound.config.HopKind
+import io.nekohasekai.sagernet.outbound.config.pathProblem
 import io.nekohasekai.sagernet.outbound.types.Chain
-import io.nekohasekai.sagernet.outbound.types.Custom
 import io.nekohasekai.sagernet.ui.FormIssue
 import io.nekohasekai.sagernet.ui.ProfileSelectActivity
 import io.nekohasekai.sagernet.ui.ValidationForm
@@ -48,6 +50,7 @@ import io.nekohasekai.sagernet.validation.Severity
 import io.nekohasekai.sagernet.validation.vplural
 import io.nekohasekai.sagernet.widget.applyInsetPadding
 import io.nekohasekai.sagernet.widget.applyListInsets
+import kotlinx.coroutines.Job
 import moe.matsuri.nb4a.Protocols.getProtocolColor
 import moe.matsuri.nb4a.proxy.PreferenceBindingManager
 
@@ -63,6 +66,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
 
         /** The row above the hop list that carries the list's problems (name_preferences.xml). */
         const val KEY_HOPS = "chainHops"
+        const val STATE_REPLACING = "replacing"
 
         /** Rebinds a row in place for its hop test result. */
         val STEP_PAYLOAD = Any()
@@ -75,6 +79,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
     /** Stored hops left out on load because their profile no longer exists. */
     private var droppedHops = 0
     private var hopsLoaded = false
+    private var hopsLoad: Job? = null
 
     /** The last hop test's verdict per row (edit_chain.cpp showStepResult); null when there is none. */
     private var stepRows: List<StepRow>? = null
@@ -102,12 +107,14 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
             if (droppedHops > 0) {
                 issues.add(FormIssue(Severity.Warning, label, vplural(R.plurals.validation_chain_dropped, droppedHops), KEY_HOPS))
             }
+            disorderHopWarning().takeIf { it.isNotEmpty() }?.let { issues.add(FormIssue(Severity.Warning, label, it, KEY_HOPS)) }
             issues
         }
     }
 
     /** Adding, removing, replacing and dragging hops; a test result no longer describes the list. */
     private fun hopsChanged() {
+        DataStore.profileCacheStore.putString(KEY_CHAIN_IDS, proxyList.joinToString(",") { it.id.toString() })
         form?.revalidate(KEY_HOPS)
         if (stepTest == null && stepStatus.isVisible) clearStepResults()
     }
@@ -119,73 +126,20 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
     private fun storedHopIds(): List<Long> = (DataStore.profileCacheStore.getString(KEY_CHAIN_IDS) ?: "").split(",")
         .mapNotNull { it.takeIf { it.isNotBlank() }?.toLongOrNull() }
 
-    /** Until the hops are loaded (off the main thread) the stored ids stand in for them, so a chain does not flash "empty". */
-    override fun validationOutbound(): Chain {
-        if (hopsLoaded) return super.validationOutbound()
-        val copy = createEntity()
-        copy.parseFromJson(ensureEditingOutbound().exportToJson())
-        pbm.fromCacheAll(copy)
-        copy.list = ArrayList(storedHopIds())
-        return copy
-    }
-
     private fun hopsError(): String {
         if (proxyList.isEmpty()) return getString(R.string.validation_chain_empty)
-        // The picker only refuses circular references; the chain builder refuses this too.
-        for ((i, hop) in proxyList.withIndex()) {
-            if (hop.type == "chain") return getString(R.string.validation_chain_hop_chain, i + 1)
-        }
-        return scanError(proxyList.map { it.outbound })
+        val chain = proxyList.indexOfFirst { it.type == "chain" }
+        if (chain >= 0) return getString(R.string.validation_chain_hop_chain, chain + 1)
+        return pathProblem(proxyList.map { HopKind.of(it.outbound) }.asReversed())?.text.orEmpty()
     }
 
-    /** edit_chain.cpp editChainScanError: the hops above an auto selector and the ones below it are built as two separate chains. */
-    private fun scanError(topFirst: List<Outbound>): String {
-        var selectorAt = -1
-        for ((i, hop) in topFirst.withIndex()) {
-            if (hop.type != "autoselector") continue
-            if (selectorAt >= 0) return getString(R.string.validation_chain_selector_twice)
-            selectorAt = i
+    /** Only the top hop dials out itself. */
+    private fun disorderHopWarning(): String {
+        val ctx = SettingsMapper.buildContext()
+        for (i in 1 until proxyList.size) {
+            val hop = proxyList[i].outbound
+            if (!hop.isXray() && OutboundChecks.tlsDisorderApplies(hop, ctx)) return getString(R.string.validation_chain_disorder_hop, i + 1)
         }
-        if (selectorAt < 0) return segmentError(topFirst)
-        if (topFirst.any { it.isXrayFullConfig() || (it as? Custom)?.isFullConfig() == true }) {
-            return getString(R.string.validation_chain_selector_custom)
-        }
-        // The selector stays in the lower part: an Xray hop below it switches back to sing-box to reach it.
-        return segmentError(topFirst.subList(selectorAt, topFirst.size)).ifEmpty { segmentError(topFirst.subList(0, selectorAt)) }
-    }
-
-    /**
-     * edit_chain.cpp editChainSegmentError: generate.cpp's chain scan over the build order, which reads the list
-     * bottom-up. The extra-core rules are left out, Android has no extra cores.
-     */
-    private fun segmentError(topFirst: List<Outbound>): String {
-        val count = topFirst.size
-        var xrayFullConfigs = 0
-        var xrayFullConfigIndex = -1
-        var xrayHops = 0
-        var transitions = 0
-        var customFullConfig = false
-        var inXray = false
-        for (k in 0 until count) {
-            val hop = topFirst[count - 1 - k]
-            val xray = hop.isXray()
-            if (xray != inXray) transitions++
-            inXray = xray
-            if (hop.isXrayFullConfig()) {
-                xrayFullConfigs++
-                xrayFullConfigIndex = k
-            }
-            if (xray) xrayHops++
-            if ((hop as? Custom)?.isFullConfig() == true) customFullConfig = true
-        }
-        if (customFullConfig) return getString(R.string.validation_chain_custom_full_config)
-        if (xrayFullConfigs > 1) return getString(R.string.validation_chain_xray_full_configs)
-        if (xrayFullConfigs > 0 && xrayHops > 0) return getString(R.string.validation_chain_xray_full_config_mixed)
-        // A custom Xray config is reached through its local socks port, so nothing can come after it.
-        if (xrayFullConfigs == 1 && count > 1 && xrayFullConfigIndex != count - 1) {
-            return getString(R.string.validation_chain_xray_full_config_last)
-        }
-        if (transitions > 2) return getString(R.string.validation_chain_transitions)
         return ""
     }
 
@@ -272,17 +226,22 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
         StepRole.MUTED -> getColorAttr(android.R.attr.textColorSecondary)
     }
 
-    private fun stepLatencyText(result: ChainStepResult): String =
-        if (result.latency == ProxyEntity.LATENCY_CONNECT_ONLY) getString(R.string.test_connect_ok)
-        else getString(R.string.test_panel_ms, result.latency)
+    private fun stepLatencyText(result: ChainStepResult): String = TestFormat.latency(this, result.latency)
+
+    private fun stalls(result: ChainStepResult): Boolean = result.latency == ProxyEntity.LATENCY_STALLED
+
+    private fun unknown(result: ChainStepResult): Boolean = result.latency == ProxyEntity.LATENCY_INCONCLUSIVE
 
     private fun aloneNote(result: ChainStepResult?): String = when {
         result == null -> ""
-        ProxyEntity.isWorking(result.latency) -> getString(R.string.chain_step_alone, stepLatencyText(result))
-        else -> getString(R.string.chain_step_alone_unavailable)
+        ProxyEntity.isUnavailable(result.latency) -> getString(R.string.chain_step_alone_unavailable)
+        else -> getString(R.string.chain_step_alone, stepLatencyText(result))
     }
 
     private fun joinLines(vararg lines: String): String = lines.filter { it.isNotEmpty() }.joinToString("\n")
+
+    private fun errorNote(result: ChainStepResult): String =
+        if (unknown(result)) joinLines(getString(R.string.test_unknown_hint), result.error) else result.error
 
     /** edit_chain.cpp judgeSteps: a row per hop and the status line; [names] is the hop list the test ran on. */
     private fun judgeSteps(report: ChainStepReport, names: List<String>): StepVerdict {
@@ -315,9 +274,18 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
                         StepRole.MUTED,
                     )
 
+                    unknown(throughResult) ->
+                        StepRow(stepLatencyText(throughResult), joinLines(aloneNote(aloneResult), errorNote(throughResult)), StepRole.MUTED)
+
                     else -> {
                         breakAt = i
-                        if (aloneResult != null && ProxyEntity.isWorking(aloneResult.latency)) {
+                        if (stalls(throughResult)) {
+                            StepRow(
+                                stepLatencyText(throughResult),
+                                joinLines(getString(R.string.test_stalls_hint), aloneNote(aloneResult)),
+                                StepRole.DANGER,
+                            )
+                        } else if (aloneResult != null && ProxyEntity.isWorking(aloneResult.latency)) {
                             StepRow(
                                 getString(R.string.chain_step_fails_through),
                                 joinLines(
@@ -333,8 +301,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
                 }
 
                 aloneResult != null -> StepRow(
-                    if (ProxyEntity.isWorking(aloneResult.latency)) stepLatencyText(aloneResult) else getString(R.string.unavailable),
-                    joinLines(getString(R.string.chain_step_alone_only_sum), aloneResult.error),
+                    stepLatencyText(aloneResult),
+                    joinLines(getString(R.string.chain_step_alone_only_sum), errorNote(aloneResult)),
                     StepRole.MUTED,
                 )
 
@@ -342,6 +310,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
             }
         }
 
+        val inconclusive = through.values.count(::unknown)
         val landing = names.size
         val throughLanding = through[landing]
         val aloneLanding = alone[landing]
@@ -349,9 +318,13 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
             report.error.isNotEmpty() -> report.error to StepRole.DANGER
             report.aborted -> getString(R.string.chain_step_stopped) to StepRole.MUTED
             breakAt >= 0 -> getString(R.string.chain_step_breaks_at, breakAt + 1, names[breakAt]) to StepRole.DANGER
+            inconclusive > 0 -> resources.getQuantityString(R.plurals.test_inconclusive, inconclusive, inconclusive) to StepRole.MUTED
             !report.hasLanding -> getString(R.string.chain_step_all_work) to StepRole.SUCCESS
             throughLanding != null && ProxyEntity.isWorking(throughLanding.latency) ->
                 getString(R.string.chain_step_landing_works, stepLatencyText(throughLanding)) to StepRole.SUCCESS
+
+            throughLanding != null && stalls(throughLanding) ->
+                getString(R.string.chain_step_landing_stalls) to StepRole.DANGER
 
             aloneLanding != null && ProxyEntity.isWorking(aloneLanding.latency) ->
                 getString(R.string.chain_step_landing_fails_through) to StepRole.DANGER
@@ -368,7 +341,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
 
     override fun Chain.serialize() {
         pbm.fromCacheAll(this)
-        list = ArrayList(proxyList.map { it.id })
+        // Until the hops are loaded (off the main thread) the stored ids stand in for them.
+        list = ArrayList(if (hopsLoaded) proxyList.map { it.id } else storedHopIds())
     }
 
     override fun PreferenceFragmentCompat.createPreferences(
@@ -376,7 +350,6 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
         rootKey: String?,
     ) {
         addPreferencesFromResource(R.xml.name_preferences)
-        pbm.setPreferenceFragment(this)
     }
 
     lateinit var configurationList: RecyclerView
@@ -386,6 +359,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
     @SuppressLint("InlinedApi")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        replacing = savedInstanceState?.getInt(STATE_REPLACING) ?: 0
 
         supportActionBar!!.setTitle(R.string.chain_settings)
         stepStatus = findViewById(R.id.step_status)
@@ -434,6 +408,11 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
         }).attachToRecyclerView(configurationList)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_REPLACING, replacing)
+    }
+
     override fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
         // the profile list below takes the bottom inset
         listView.applyInsetPadding(horizontal = true)
@@ -444,7 +423,7 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
             }
         }
 
-        runOnDefaultDispatcher {
+        hopsLoad = runOnDefaultDispatcher {
             configurationAdapter.reload()
         }
     }
@@ -470,18 +449,14 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
         }
 
         fun move(from: Int, to: Int) {
-            val toMove = proxyList[to - 1]
-            proxyList[to - 1] = proxyList[from - 1]
-            proxyList[from - 1] = toMove
+            proxyList.add(to - 1, proxyList.removeAt(from - 1))
             notifyItemMoved(from, to)
-            DataStore.dirty = true
             hopsChanged()
         }
 
         fun remove(index: Int) {
             proxyList.removeAt(index - 1)
             notifyItemRemoved(index)
-            DataStore.dirty = true
             hopsChanged()
         }
 
@@ -545,7 +520,8 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
     val selectProfileForAdd =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { (resultCode, data) ->
             if (resultCode == Activity.RESULT_OK) runOnDefaultDispatcher {
-                DataStore.dirty = true
+                // A screen recreated behind the picker is still loading its hops.
+                hopsLoad?.join()
 
                 val profile = ProfileManager.getProfile(
                     data!!.getLongExtra(
@@ -581,7 +557,6 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
                 replacing = 0
                 selectProfileForAdd.launch(
                     Intent(this@ChainSettingsActivity, ProfileSelectActivity::class.java)
-                        .putExtra(ProfileSelectActivity.EXTRA_ALLOW_AUTO_SELECTORS, true)
                 )
             }
         }
@@ -623,7 +598,6 @@ class ChainSettingsActivity : ProfileSettingsActivity<Chain>(R.layout.layout_cha
                     this@ChainSettingsActivity, ProfileSelectActivity::class.java
                 ).apply {
                     putExtra(ProfileSelectActivity.EXTRA_SELECTED, proxyEntity)
-                    putExtra(ProfileSelectActivity.EXTRA_ALLOW_AUTO_SELECTORS, true)
                 })
             }
 

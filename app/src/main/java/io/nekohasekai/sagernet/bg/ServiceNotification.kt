@@ -6,14 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-import android.os.Build
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.nekohasekai.sagernet.Action
-import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
 import io.nekohasekai.sagernet.aidl.SpeedDisplayData
@@ -47,8 +44,6 @@ class ServiceNotification(
 ) : BroadcastReceiver() {
     companion object {
         const val notificationId = 1
-        val flags =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
 
         // notificationActions entries; the template shows at most three buttons, in this order.
         const val MAX_ACTIONS = 3
@@ -57,12 +52,11 @@ class ServiceNotification(
         const val ACTION_NEXT = "next"
         const val ACTION_SWITCH = "switch"
         const val ACTION_RESET = "reset"
-        val DEFAULT_ACTIONS = listOf(ACTION_STOP, ACTION_NEXT, ACTION_SWITCH)
         private val ACTION_ORDER = listOf(ACTION_STOP, ACTION_PREVIOUS, ACTION_NEXT, ACTION_SWITCH, ACTION_RESET)
 
         fun notificationActions(): List<String> {
-            val stored = DataStore.configurationStore.getStringList(Key.NOTIFICATION_ACTIONS) ?: return DEFAULT_ACTIONS
-            return ACTION_ORDER.filter { it in stored }.take(MAX_ACTIONS)
+            val chosen = DataStore.notificationActions
+            return ACTION_ORDER.filter { it in chosen }.take(MAX_ACTIONS)
         }
 
         fun genTitle(ent: ProxyEntity): String {
@@ -71,8 +65,6 @@ class ServiceNotification(
             return if (gn == null) ent.displayName() else "[$gn] ${ent.displayName()}"
         }
     }
-
-    var listenPostSpeed = SagerNet.power.isInteractive
 
     /** Whether the screen is on; the traffic looper stops polling the core while it is off. */
     val screenOn = MutableStateFlow(SagerNet.power.isInteractive)
@@ -120,7 +112,7 @@ class ServiceNotification(
 
     /** A restart in place: the new profile's title and buttons, and no speed of the old one. */
     suspend fun refresh(newTitle: String) {
-        blocking = false
+        hold = Hold.NONE
         updateActions()
         useBuilder {
             title = newTitle
@@ -145,13 +137,17 @@ class ServiceNotification(
     }
 
     /** Stopped behind the kill switch: its title and the one button that turns it off. */
-    suspend fun postBlocking() {
-        service as Context
-        blocking = true
+    suspend fun postBlocking() = postHold(Hold.KILL_SWITCH, (service as Context).getString(R.string.kill_switch_blocking))
+
+    /** Paused by a network action: [newTitle] names the network, the buttons resume and stop. */
+    suspend fun postPaused(newTitle: String) = postHold(Hold.PAUSE, newTitle)
+
+    private suspend fun postHold(newHold: Hold, newTitle: String) {
+        hold = newHold
         updateActions()
         useBuilder {
-            title = service.getString(R.string.kill_switch_blocking)
-            it.setContentTitle(title)
+            title = newTitle
+            it.setContentTitle(newTitle)
             it.setContentText(null)
             it.setSubText(null)
             it.setStyle(null)
@@ -189,8 +185,11 @@ class ServiceNotification(
     @Volatile
     private var showDirectSpeed = DataStore.showDirectSpeed
 
+    /** What a stopped service still shows this notification for. */
+    private enum class Hold { NONE, KILL_SWITCH, PAUSE }
+
     @Volatile
-    private var blocking = false
+    private var hold = Hold.NONE
 
     private var title: String = title
 
@@ -238,12 +237,24 @@ class ServiceNotification(
         val canCycle = (ACTION_NEXT in actions || ACTION_PREVIOUS in actions) && ProfileOrder.canCycle(profileId)
         useBuilder {
             it.clearActions()
-            if (blocking) {
+            if (hold == Hold.KILL_SWITCH) {
                 it.addAction(
                     broadcastAction(
                         R.drawable.ic_notification_stop, service.getText(R.string.kill_switch_disable),
                         Action.KILL_SWITCH_OFF, 6,
                     )
+                )
+                return@useBuilder
+            }
+            if (hold == Hold.PAUSE) {
+                it.addAction(
+                    broadcastAction(
+                        R.drawable.ic_notification_resume, service.getText(R.string.network_actions_resume),
+                        Action.RESUME, 7,
+                    )
+                )
+                it.addAction(
+                    broadcastAction(R.drawable.ic_notification_stop, service.getText(R.string.stop), Action.CLOSE, 8)
                 )
                 return@useBuilder
             }
@@ -272,7 +283,7 @@ class ServiceNotification(
                         PendingIntent.getActivity(
                             service, 4,
                             Intent(service, SwitchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            flags,
+                            PendingIntent.FLAG_IMMUTABLE,
                         )
                     ).setShowsUserInterface(true).build()
                 )
@@ -290,14 +301,13 @@ class ServiceNotification(
     private fun broadcastAction(icon: Int, title: CharSequence, action: String, requestCode: Int) =
         NotificationCompat.Action.Builder(
             icon, title, PendingIntent.getBroadcast(
-                service as Context, requestCode, Intent(action).setPackage(service.packageName), flags
+                service as Context, requestCode, Intent(action).setPackage(service.packageName), PendingIntent.FLAG_IMMUTABLE
             )
         ).setShowsUserInterface(false).build()
 
     override fun onReceive(context: Context, intent: Intent) {
         val on = intent.action == Intent.ACTION_SCREEN_ON
         screenOn.value = on
-        listenPostSpeed = on
         Mobile.setScreenOff(!on)
     }
 
@@ -305,15 +315,7 @@ class ServiceNotification(
     private suspend fun show() =
         useBuilder {
             try {
-                if (Build.VERSION.SDK_INT >= 34) {
-                    (service as Service).startForeground(
-                        notificationId,
-                        it.build(),
-                        FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-                    )
-                } else {
-                    (service as Service).startForeground(notificationId, it.build())
-                }
+                (service as Service).startForeground(notificationId, it.build())
             } catch (e: Exception) {
                 Toast.makeText(
                     SagerNet.application,
@@ -330,12 +332,7 @@ class ServiceNotification(
 
     fun destroy() {
         closed = true
-        listenPostSpeed = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            (service as Service).stopForeground(Service.STOP_FOREGROUND_REMOVE)
-        } else {
-            (service as Service).stopForeground(true)
-        }
+        (service as Service).stopForeground(Service.STOP_FOREGROUND_REMOVE)
         service.unregisterReceiver(this)
         Mobile.setScreenOff(false)
     }

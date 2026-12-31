@@ -15,11 +15,12 @@
     <!-- misc -->
     <string name="service_mode">运行模式</string>
     <string name="service_mode_proxy">仅代理</string>
+    <string name="service_mode_root">Root</string>
     <string name="port_proxy">代理端口</string>
     <string name="disable_mixed_inbound">禁用混合入站</string>
     <string name="disable_mixed_inbound_sum">纯 TUN 入站，不在本地监听代理端口</string>
     <string name="mixed_inbound_disabled">已禁用</string>
-    <string name="disable_mixed_inbound_proxy_toast">禁用只在TUN模式有效，当前监听端口：%1$d</string>
+    <string name="disable_mixed_inbound_proxy_toast">禁用只在VPN模式有效，当前监听端口：%1$d</string>
     <string name="allow_access">允许来自局域网的连接</string>
     <string name="allow_access_sum">将入站绑定至 0.0.0.0</string>
     <string name="cag_ws">WebSocket 设置</string>
@@ -65,7 +66,6 @@
     <string name="service_vpn">VPN 服务</string>
     <string name="service_proxy">代理服务</string>
     <string name="forward_success">代理已启动。</string>
-    <string name="invalid_server">无效的服务器</string>
     <string name="service_failed">失败:</string>
     <string name="local_dns_failed">无法连接：网络的 DNS (%1$s) 未应答。请设置可用的直连 DNS。</string>
     <string name="local_dns_failed_system">无法连接：系统 DNS 未应答。请设置可用的直连 DNS。</string>
@@ -224,12 +224,16 @@
     <string name="wireguard_psk">节点预共享密钥</string>
     <string name="generating">正在生成…</string>
     <string name="warp_generate">生成配置</string>
+    <string name="stream_receive_window">流接收窗口</string>
+    <string name="connection_receive_window">连接接收窗口</string>
+    <string name="receive_window_hint">大小，例如 8m 或 512kb，或字节数</string>
+    <string name="connection_rotation_interval">连接轮换间隔</string>
+    <string name="connection_rotation_interval_hint">当前连接使用达到该时长后，新请求改用新连接，例如 10m。仅限 HTTP/2 和 HTTP/3。</string>
     <string name="naive_insecure_concurrency">不安全并发</string>
     <string name="naive_insecure_concurrency_summary">使用N个并发的隧道连接，在恶劣的网络条件下更加强大。更多的连接使隧道更容易被发现，安全性更低。这个项目力求对流量
 分析有最强的安全性。以不安全的方式使用它就违背了它的目的。
         \n
         \n如果你必须使用它，先试试N=2，看看是否能解决你的问题。强烈建议不要在这里使用超过4个连接。</string>
-    <string name="backup">备份</string>
     <string name="action_copy">复制</string>
     <string name="packet_encoding">包编码</string>
     <string name="action_switch">切换</string>
@@ -247,7 +251,6 @@
     <string name="menu_dashboard">sing-box 仪表板</string>
     <string name="enable_clash_api">启用 Clash API</string>
     <string name="xtls_flow">Flow（VLESS 子协议）</string>
-    <string name="need_restart">重新启动应用程序以应用更改</string>
     <string name="protocol_version">协议版本</string>
     <string name="show_group_in_notification">在通知中显示组名</string>
     <string name="reset_connections">重置连接</string>
@@ -302,6 +305,8 @@
     <string name="xhttp_host">XHTTP 主机</string>
     <string name="xhttp_path">XHTTP 路径</string>
     <string name="xhttp_mode">XHTTP 模式</string>
+    <string name="xhttp_extra">额外（Extra）</string>
+    <string name="xhttp_extra_hint">未设定额外设置。可用键：</string>
     <string name="xhttp_settings">XHTTP 设置</string>
     <string name="vless_encryption">加密方式</string>
     <string name="vless_encryption_hint">mlkem768x25519plus.native.0rtt.KEY1.KEY2...</string>
@@ -319,6 +324,17 @@
     <string name="snell_mode">模式</string>
     <string name="snell_reuse">复用</string>
     <string name="snell_reuse_summary">仅适用于 v4-v6</string>
+
+    <!-- Sudoku Protocol -->
+    <string name="action_sudoku">Sudoku</string>
+    <string name="sudoku_server_public_key">服务器公钥</string>
+    <string name="sudoku_udp_mode">UDP 模式</string>
+    <string name="sudoku_http_mask">HTTP 伪装</string>
+    <string name="sudoku_http_mask_host">HTTP 伪装主机</string>
+    <string name="sudoku_connections">连接数</string>
+    <string name="sudoku_padding_rate">填充率</string>
+    <string name="sudoku_padding_rate_hint">0 到 1；建议不超过 0.2。</string>
+    <string name="sudoku_table_type">表类型</string>
     <string name="wireguard_persistent_keepalive">持久保活间隔</string>
     <string name="speed_test_settings">速度测试</string>
     <string name="speed_test_mode">速度测试模式</string>
@@ -410,6 +426,10 @@
     <string name="anytls_idle_session_timeout">空闲会话超时</string>
     <string name="anytls_min_idle_session">最小空闲会话数</string>
     <string name="app_not_installed">%s（未安装）</string>
+    <string name="block_excluded_apps">不让被排除的应用进入</string>
+    <string name="apps_port_password">保护端口 %1$d</string>
+    <string name="apps_port_password_set">端口 %1$d 现在需要密码</string>
+    <string name="apps_port_password_show">查看</string>
     <string name="route_add">添加路由配置</string>
     <string name="auto_connect_superseded">已被始终开启的 VPN 取代</string>
     <string name="auto_update_interval">更新间隔</string>
@@ -442,6 +462,8 @@
     <string name="autosel_connectivity_url_tip">不经代理获取，用于区分断网与服务器故障，并在恢复的第一时间察觉。留空则继承「设置 › 测试」中的「直连测试 URL」，那里也留空则依赖系统网络状态。URL 被封锁只会让恢复延迟几分钟，绝不会让选择器一直暂停。</string>
     <string name="autosel_country_filter">仅限国家</string>
     <string name="autosel_country_filter_empty">任意国家（如 DE,NL,FR）</string>
+    <string name="autosel_service_filter">仅限可访问</string>
+    <string name="autosel_service_filter_empty">任意服务</string>
     <string name="autosel_country_filter_tip">以逗号分隔的国家代码，留空表示任意。使用 IP 测试找到的国家，因此设置后未做过 IP 测试的配置会被跳过。</string>
     <string name="autosel_detail_balancing">在 %d 个之间均衡</string>
     <string name="autosel_detail_checking">%d 个检查中</string>
@@ -475,7 +497,6 @@
     <string name="autosel_list_separator">", "</string>
     <string name="autosel_max_rtt">最大延迟</string>
     <string name="autosel_max_rtt_tip">慢于此值的配置仅在没有更快的配置可用时才会使用。</string>
-    <string name="autosel_ms">%d 毫秒</string>
     <string name="autosel_name_empty">名称不能为空。</string>
     <string name="autosel_name_filter">仅限名称匹配</string>
     <string name="autosel_name_filter_empty">分组中的每个配置</string>
@@ -531,16 +552,19 @@
     <string name="autosel_select_group">选择此自动选择要跟踪的分组。</string>
     <string name="autosel_skip_core_transitions">需要过多的核心切换</string>
     <string name="autosel_skip_country">被国家过滤排除</string>
+    <string name="autosel_skip_service">被服务过滤排除</string>
+    <string name="autosel_skip_service_unchecked">未检查所选服务</string>
     <string name="autosel_skip_extra_core">额外核心配置</string>
     <string name="autosel_skip_full_config">完整配置型配置</string>
     <string name="autosel_skip_malformed">配置无法解析</string>
-    <string name="autosel_skip_management">OpenVPN、OpenConnect 或 IKEv2 配置</string>
+    <string name="autosel_skip_management">OpenVPN、OpenConnect、IKEv2、SSTP 或 NetBird 配置</string>
     <string name="autosel_skip_meta">链式或自动选择</string>
     <string name="autosel_skip_missing">配置缺失</string>
     <string name="autosel_skip_name">被名称过滤排除</string>
     <string name="autosel_skip_tailscale">Tailscale 配置</string>
     <string name="autosel_skip_unsupported">此构建无法使用的类型</string>
     <string name="autosel_skip_xray_chained">Xray 完整配置无法与分组的代理组合</string>
+    <string name="autosel_skip_direct_chained">直连配置位于其他代理之后</string>
     <string name="autosel_state_cooldown">已暂停</string>
     <string name="autosel_state_dead">故障</string>
     <string name="autosel_state_degraded">不稳定</string>
@@ -611,6 +635,8 @@
     <string name="backup_warn_orphan_rules">已跳过 %d 条所属路由配置缺失的规则。</string>
     <string name="backup_warn_orphan_tabs">已丢弃 %d 个没有分组的标签位。</string>
     <string name="backup_warn_raw_routes">来自 Throne 桌面版的 %d 个原始路由配置保持只读；Android 无法使用。</string>
+    <string name="backup_warn_route_outbounds">备份来自其他设备：指向两台设备上不一致的配置的路由规则现在改用代理，此类端点已移除。</string>
+    <string name="backup_warn_list_sources">IP 列表在两台设备上不一致的配置不再使用该列表。</string>
     <string name="backup_warn_rows_skipped">已跳过 %2$s 中 %1$d 行无效数据。</string>
     <string name="backup_warn_unlisted_profiles">%d 个未列入其分组列表的配置已追加到末尾。</string>
     <string name="backup_warn_untabbed_groups">%d 个没有标签位的分组已追加到末尾。</string>
@@ -656,6 +682,10 @@
     <string name="cag_warp">Cloudflare WARP</string>
     <string name="cag_xray">Xray</string>
     <string name="certificate_pem_hint">PEM 文本；每个块一份证书</string>
+    <string name="choose_file">选择文件</string>
+    <string name="pem_no_certificate">此文件不包含证书。</string>
+    <string name="pem_no_private_key">此文件不包含私钥。</string>
+    <string name="pem_no_openvpn_key">此文件不包含 OpenVPN 密钥。</string>
     <string name="certificate_public_key_sha256">证书公钥 SHA256</string>
     <string name="channel_warnings">警告</string>
     <string name="clash_api_secret">密钥</string>
@@ -689,6 +719,8 @@
     <string name="direct_dns_disable_ipv6">直连 DNS：禁用 IPv6</string>
     <string name="direct_test_url">直连测试 URL</string>
     <string name="direct_test_url_empty">系统网络状态</string>
+    <string name="url_test_check_stall">检测断流的服务器</string>
+    <string name="url_test_check_stall_sum">每次测试通过后加载 32 KB</string>
     <string name="cag_exit_country">出口国家/地区</string>
     <string name="exit_country_lookup">查询出口国家/地区</string>
     <string name="exit_country_lookup_sum">连接后通过代理查询出口 IP 和国家/地区</string>
@@ -703,6 +735,8 @@
     <string name="dns_disable_expire">禁用过期</string>
     <string name="dns_disable_ipv6_sum">对该服务器的 AAAA 查询返回空结果</string>
     <string name="dns_final_out">默认 DNS 服务器</string>
+    <string name="dns_final_auto">自动</string>
+    <string name="dns_final_auto_sum">自动：仅代理列表内网站的配置使用直连，否则使用远程。</string>
     <string name="dns_object">DNS 对象</string>
     <string name="dns_optimistic">乐观缓存</string>
     <string name="dns_optimistic_sum">在后台刷新期间继续返回已过期的答案</string>
@@ -746,7 +780,6 @@
     <string name="grp_allow_stopping_active_profile_tip">否则更新不会删除正在运行的配置</string>
     <string name="grp_auto_clear_unavailable">自动清除不可用配置</string>
     <string name="grp_auto_update">自动更新</string>
-    <string name="grp_change_of">%1$s 的变更</string>
     <string name="grp_clear_profiles">清除配置</string>
     <string name="grp_common">通用</string>
     <string name="grp_copied">已复制</string>
@@ -762,7 +795,6 @@
     <string name="grp_how_to_update">%1$s\n如何更新？</string>
     <string name="grp_hwid">HWID</string>
     <string name="grp_import_http_proxy">导入 HTTP 代理配置</string>
-    <string name="grp_imported_count">已导入 %1$d 个配置</string>
     <string name="grp_keep_default_state">保持默认（%1$s）</string>
     <string name="grp_keep_working">保留可用配置</string>
     <string name="grp_keep_working_tip">当订阅不再列出上次测试成功的配置时，仍保留它们。</string>
@@ -783,10 +815,8 @@
     <string name="grp_name">名称</string>
     <string name="grp_new_group">新建分组</string>
     <string name="grp_no_auto_selector">自动选择会自行更换服务器，因此不能占用固定的前置/落地位置。</string>
-    <string name="grp_no_subscription_url">链接中不包含订阅 URL。</string>
     <string name="grp_none">无</string>
     <string name="grp_not_available">不适用</string>
-    <string name="grp_nothing">无</string>
     <string name="grp_os">操作系统</string>
     <string name="grp_os_version">系统版本</string>
     <string name="grp_remove_duplicates">删除重复配置</string>
@@ -795,7 +825,6 @@
     <string name="grp_remove_invalid_tip">被核心拒绝的配置。核心不可达时跳过。</string>
     <string name="grp_remove_unavailable">删除不可用配置</string>
     <string name="grp_request">请求</string>
-    <string name="grp_running_kept">已保留正在运行的配置。</string>
     <string name="grp_send_hwid">发送 HWID</string>
     <string name="grp_settings_subscription">订阅</string>
     <string name="grp_settings_user_agent">UserAgent</string>
@@ -890,6 +919,8 @@
     <string name="log_saved">日志已保存</string>
     <string name="log_share">分享日志</string>
     <string name="masque_disable_version_fallback">禁用版本回退</string>
+    <string name="handshake_via">握手经由</string>
+    <string name="handshake_via_http3_only">仅适用于 HTTP/3。</string>
     <string name="masque_client_http2_connect_mode">HTTP/2 CONNECT 模式</string>
     <string name="masque_client_connect_extended">扩展</string>
     <string name="masque_client_connect_plain">普通</string>
@@ -954,9 +985,41 @@
     <string name="ikev2_post_quantum_required">必需</string>
     <string name="ikev2_ike_lifetime">IKE 生存期</string>
     <string name="ikev2_child_lifetime">子 SA 生存期</string>
+    <string name="sstp_mppe">MPPE 加密</string>
+    <string name="sstp_auth_methods">登录方式</string>
+    <string name="sstp_auth_methods_any">凭据允许的所有方法</string>
+    <string name="sstp_inner_tls">内层 TLS</string>
+    <string name="tailscale_control_url">控制服务器 URL</string>
+    <string name="tailscale_auth_key">认证密钥</string>
+    <string name="vpn_browser_sign_in">通过浏览器登录</string>
+    <string name="vpn_hostname">主机名</string>
+    <string name="tailscale_ephemeral">临时设备</string>
+    <string name="vpn_exit_node">出口节点</string>
+    <string name="tailscale_use_exit_node">使用出口节点</string>
+    <string name="tailscale_exit_node_lan">允许局域网访问</string>
+    <string name="tailscale_advertise_exit_node">通告出口节点</string>
+    <string name="tailscale_routes">路由</string>
+    <string name="tailscale_accept_routes">接受路由</string>
+    <string name="tailscale_advertise_routes">通告路由</string>
+    <string name="tailscale_advertise_routes_hint">要通告的子网，每行一个。</string>
+    <string name="tailscale_global_dns">全局 DNS</string>
+    <string name="tailscale_global_dns_sum">使用 Tailscale DNS 作为远程 DNS。</string>
+    <string name="tailscale_relay_servers">中继服务器</string>
+    <string name="tailscale_derp_region">DERP 区域</string>
+    <string name="tailscale_derp_region_hint">要使用的中继区域 ID。留空：最近的区域。</string>
+    <string name="tailscale_derp_servers">DERP 服务器</string>
+    <string name="tailscale_derp_servers_hint">你自己的中继服务器，格式为 host 或 host:port，每行一个。</string>
+    <string name="tailscale_ignore_control_derp">忽略控制服务器的 DERP 服务器</string>
+    <string name="netbird_management_url">管理服务器 URL</string>
+    <string name="netbird_setup_key">设置密钥</string>
+    <string name="netbird_exit_node_hint">网络 ID，或对等节点的名称或地址。留空：使用服务器指定的出口节点。</string>
+    <string name="netbird_pre_shared_key_hint">每个对等节点上都必须相同。</string>
+    <string name="netbird_extra_dns_labels">额外 DNS 标签</string>
+    <string name="netbird_extra_dns_labels_hint">此设备的其他 DNS 名称，每行一个。</string>
     <string name="openconnect_flavor">Flavor</string>
     <string name="openconnect_server_path">服务器路径</string>
     <string name="openvpn_ca_certificate">CA 证书</string>
+    <string name="openvpn_control_wrap_key">控制通道封装密钥</string>
     <string name="openvpn_static_challenge">静态质询</string>
     <string name="outbound_domain_strategy">默认域名策略</string>
     <string name="padding">填充</string>
@@ -969,10 +1032,8 @@
     <string name="preset_custom_implementation_only">仅自定义实现</string>
     <string name="preset_default">默认（预设：%s）</string>
     <string name="preset_default_on">默认开启</string>
-    <string name="preset_fallback_delay_unused">自定义分片实现不使用（设置 › 预设）</string>
     <string name="preset_fragment_custom_only">需要自定义分片实现（设置 › 预设）</string>
-    <string name="preset_fragment_default_on_sum">分片设置保持「保持默认」的分片配置</string>
-    <string name="preset_fragment_implementation_sum">%s\n分片配置使用的 ClientHello 分片方式：内置（sing-box tls.fragment）或自定义（拨号层分片）</string>
+    <string name="preset_fragment_implementation_sum">%s\n分段的拆分方式：内置（sing-box）或自定义（Hiddify）</string>
     <string name="preset_fragment_size_message">仅自定义实现：每个 ClientHello 分片的字节数，范围最小-最大（如 10-100）。</string>
     <string name="preset_fragment_sleep_message">仅自定义实现：分片批次之间的休眠毫秒数，范围最小-最大（如 2-5）。</string>
     <string name="preset_h2_quic_note">由字段留空的 Hysteria、Hysteria2、TUIC 与 MASQUE 配置使用。留空保持核心默认值。</string>
@@ -983,6 +1044,7 @@
     <string name="preset_quic_note">留空字段回退到「设置 › 预设」中的全局值</string>
     <string name="preset_tls_tricks_default_on_sum">TLS tricks 设置保持「保持默认」的配置使用大小写混合 SNI</string>
     <string name="preset_xray_mux_default_on_sum">Mux 设置保持「保持默认」的 Xray 多路复用配置</string>
+    <string name="preset_fragment_default_method_sum">%s\n用于保留为“保持默认”的配置档的方法。乱序需要直接连接。</string>
     <string name="preset_zero_default">0 = 预设（%s）</string>
     <string name="private_ranges">私有网段</string>
     <string name="private_ranges_dialog_message">每行一个地址或 CIDR</string>
@@ -990,8 +1052,7 @@
     <string name="profile_row_ip">IP %s</string>
     <string name="profile_row_traffic">上传 %1$s，下载 %2$s</string>
     <string name="profile_row_upload">上传 %s</string>
-    <string name="profiles_copy_links">复制链接</string>
-    <string name="qr_too_large">链接太多，无法放入一个二维码。</string>
+    <string name="qr_too_large">内容过长，无法放入一个二维码。</string>
     <string name="profiles_delete_failed">无法删除这些配置。</string>
     <string name="profiles_empty">此分组中没有配置</string>
     <string name="profiles_empty_hint">使用工具栏的「添加配置」按钮从剪贴板、文件或二维码导入，或新建配置。已复制的订阅 URL 也可作为订阅添加。</string>
@@ -1022,6 +1083,7 @@
     <string name="copy_deep_link">复制深度链接</string>
     <string name="deep_link">深度链接</string>
     <string name="export_config">导出配置</string>
+    <string name="export_conf">导出 %s .conf</string>
     <string name="profiles_show_out_ip">出口 IP</string>
     <string name="profiles_show_speed">速度</string>
     <string name="profiles_sort">排序</string>
@@ -1098,6 +1160,9 @@
     <string name="route_import_paste_hint">粘贴 Throne 路由链接、remoteRoute 链接、base64 数据或 JSON 规则数组</string>
     <string name="route_import_paste_title">导入路由配置</string>
     <string name="route_import_prompt">添加此路由配置？\n\n名称：%s</string>
+    <plurals name="route_import_endpoints">
+        <item quantity="other">它的端点将作为 %1$d 个新配置档添加到“%2$s”组中。</item>
+    </plurals>
     <string name="route_import_title">导入路由配置</string>
     <string name="route_import_warnings_title">已导入，但有警告</string>
     <string name="route_imported">已添加路由配置 %s</string>
@@ -1116,7 +1181,7 @@
     <string name="route_options">更多选项</string>
     <string name="route_profile_add_rule">添加规则</string>
     <string name="route_profile_auto_update">自动更新</string>
-    <string name="route_profile_auto_update_sum">远程配置自动更新时从 URL 重新获取此配置。每次更新都会覆盖你的本地编辑。</string>
+    <string name="route_profile_auto_update_sum">远程配置自动更新时从 URL 重新获取此配置。</string>
     <string name="route_profile_current">当前路由配置</string>
     <string name="route_profile_default_outbound">默认出站</string>
     <string name="route_profile_fetch">立即获取</string>
@@ -1132,6 +1197,21 @@
     <string name="route_profile_last_update">上次更新：%s</string>
     <string name="route_profile_name">名称</string>
     <string name="route_profile_never_updated">尚未更新</string>
+    <string name="route_endpoints">端点</string>
+    <string name="route_endpoints_sum">与这个路由配置档一起启动的 OpenVPN、OpenConnect、IKEv2、SSTP、Tailscale 和 NetBird 配置档。每个都会向列表中添加一条端点规则，可以移动，但不能编辑。</string>
+    <string name="route_endpoint_add">添加端点</string>
+    <string name="route_endpoint_inner_hops">允许路由到内部跳点</string>
+    <string name="route_endpoint_inner_hops_hint">为这个出口后的每个 OpenVPN、OpenConnect、IKEv2、SSTP、Tailscale 或 NetBird 跳点添加规则。</string>
+    <string name="route_endpoint_missing">配置档 #%1$d — 已删除，保存时丢弃</string>
+    <string name="route_endpoint_unusable">出口不是 VPN</string>
+    <plurals name="route_endpoints_dropped">
+        <item quantity="other">%d 个端点配置档已不存在，已从这个路由配置档中移除。</item>
+    </plurals>
+    <string name="route_endpoint_rule_name">%1$s 路由优选</string>
+    <string name="route_endpoint_rule_sum">这个端点所宣告的网络</string>
+    <string name="route_endpoint_rule_inner">“%1$s”的内部跳点</string>
+    <string name="route_endpoint_rule_message">发往这个端点所宣告的网络的流量会进入它的隧道。</string>
+    <string name="route_endpoint_rule_note">这条规则随其端点一起添加和移除。在这里只能移动它，以选择在它之前运行哪些规则。</string>
     <string name="route_profile_quick_switch">路由配置</string>
     <string name="route_profile_remote_source">远程来源</string>
     <string name="route_profile_remote_rules_note">每次更新都会替换来自该 URL 的规则，因此对这些规则的修改只保留到下一次更新。在这里添加的规则会被保留。</string>
@@ -1169,7 +1249,6 @@
     <string name="route_rule_domain_suffix_hint">每行一个后缀；google.com 匹配 google.com 及其子域名</string>
     <string name="route_rule_inbound">入站</string>
     <string name="route_rule_inbound_hint">每行一个入站标签</string>
-    <string name="route_rule_invalid_title">无效规则</string>
     <string name="route_rule_invert">取反</string>
     <string name="route_rule_invert_sum">匹配条件不匹配的连接</string>
     <string name="route_rule_ip_cidr">IP CIDR</string>
@@ -1201,19 +1280,23 @@
     <string name="route_rule_regex_hint">每行一个正则表达式（Go RE2 语法）</string>
     <string name="route_rule_reject_method">拒绝方式</string>
     <string name="route_rule_reorder">拖动以重新排序</string>
+    <string name="route_rule_route_only">仅用于路由</string>
+    <string name="route_rule_route_only_sum">仅为匹配规则而解析；接受域名的出站仍使用域名</string>
     <string name="route_rule_rule_sets">规则集</string>
     <string name="route_rule_sets_not_running">启动服务以更新规则集</string>
     <string name="route_rule_sets_running">正在刷新远程规则集…</string>
     <string name="route_rule_sets_title">更新规则集</string>
+    <string name="route_rules_move_top">移到顶部</string>
+    <string name="route_rules_move_bottom">移到底部</string>
     <string name="route_rule_source_ip_cidr">源 IP CIDR</string>
     <string name="route_rule_source_ip_is_private">源 IP 为私有地址</string>
     <string name="route_rule_source_port">源端口</string>
     <string name="route_rule_source_port_range">源端口范围</string>
     <string name="route_rule_strategy">解析策略</string>
     <string name="route_rule_title">路由规则</string>
-    <string name="route_rule_unknown_rule_sets">未知规则集：%s\n\n请从规则集列表选择名称，或使用 .srs 或 .json 文件的 URL。</string>
     <string name="route_rule_unset">未设置</string>
     <string name="route_rule_wifi_bssid">Wi-Fi BSSID</string>
+    <string name="route_rule_gateway_mac">网关 MAC</string>
     <string name="route_rule_wifi_ssid">Wi-Fi SSID</string>
     <string name="route_settings">路由设置</string>
     <string name="route_summary_inverted">已取反</string>
@@ -1311,7 +1394,6 @@
     <string name="resolve_domain_failed">解析 %1$s 失败：%2$s</string>
     <string name="resolve_domains_failed">解析域名失败：%1$s</string>
     <string name="subs_response_too_large">响应超过 %1$d MB</string>
-    <string name="subs_running_kept">已保留正在运行的配置。</string>
     <string name="subs_running_replaced">%1$s 已在更新中被替换；正在连接到同名配置。</string>
     <string name="subs_running_removed">%1$s 已在更新中被移除并保持停止：没有唯一的同名配置可以替代它。</string>
     <string name="subs_sort_skipped">已跳过 %1$s 的排序：另有排序进行中。</string>
@@ -1323,9 +1405,10 @@
     <string name="test_connect_ok">连接正常</string>
     <string name="test_unknown">未知</string>
     <string name="test_unknown_hint">测试期间网络不可用，因此无法判断此配置的状态。</string>
+    <string name="test_stalls">断流</string>
+    <string name="test_stalls_hint">能通过测试，但一旦传输数据就会断流。</string>
     <string name="test_engine_fg_busy">正在后台工作…</string>
     <string name="test_engine_fg_subscriptions">正在更新订阅…</string>
-    <string name="test_engine_ip_current_unsupported">不支持对当前运行连接进行 IP 测试</string>
     <string name="test_engine_kind_ip">出口 IP 测试</string>
     <string name="test_engine_kind_speed">速度测试</string>
     <string name="test_engine_kind_url">URL 测试</string>
@@ -1341,6 +1424,7 @@
     <string name="test_panel_action_sort_speed">按速度排序</string>
     <string name="test_panel_action_stop_other">停止正在运行的测试</string>
     <string name="test_panel_axis_connect_only">VPN</string>
+    <string name="test_panel_axis_stalls">断流</string>
     <string name="test_panel_axis_failed">失败</string>
     <string name="test_panel_band_connect_only">连接正常</string>
     <string name="test_panel_band_fast">≤100 毫秒</string>
@@ -1364,6 +1448,7 @@
     <string name="test_panel_fastest">最快</string>
     <string name="test_panel_fastest_so_far">目前最快</string>
     <string name="test_panel_histogram_description">延迟：%1$d 个不超过 100 毫秒，%2$d 个不超过 300 毫秒，%3$d 个超过 300 毫秒，%4$d 个失败</string>
+    <string name="test_panel_histogram_description_stalls">延迟：%1$d 个不超过 100 毫秒，%2$d 个不超过 300 毫秒，%3$d 个超过 300 毫秒，%4$d 个断流，%5$d 个失败</string>
     <string name="test_panel_hours_minutes">%1$d 小时 %2$d 分</string>
     <string name="test_panel_kind_ip">IP 与国家/地区</string>
     <string name="test_panel_kind_speed">速度测试</string>
@@ -1376,9 +1461,8 @@
     <string name="test_panel_ping">ping %d 毫秒</string>
     <string name="test_panel_preparing">准备中…</string>
     <string name="test_panel_progress">%1$d / %2$d</string>
+    <string name="test_panel_checking_stalls">正在检测断流</string>
     <string name="test_panel_progress_description">已完成 %2$d 个中的 %1$d 个：%3$d 个可用，%4$d 个失败</string>
-    <string name="test_panel_removed">已删除 %d 个配置</string>
-    <string name="test_panel_removed_kept">已删除 %1$d 个配置，保留了正在运行的</string>
     <string name="test_panel_scope_current">当前连接</string>
     <string name="test_panel_scope_selected">已选择 %d 个配置</string>
     <string name="test_panel_seconds">%d 秒</string>
@@ -1408,8 +1492,10 @@
     <string name="test_panel_unnamed">配置 %d</string>
     <string name="test_panel_working">可用</string>
     <string name="tls_fragment">TLS Client Hello 分片</string>
+    <string name="tls_fragment_method_segment">分段</string>
+    <string name="tls_fragment_method_disorder">乱序</string>
+    <string name="tls_fragment_method_record">记录</string>
     <string name="tls_fragment_fallback_delay">分片回退延迟</string>
-    <string name="tls_record_fragment">TLS 记录分片</string>
     <string name="tls_tricks">TLS tricks</string>
     <string name="transport_headers">请求头</string>
     <string name="transport_host">Host</string>
@@ -1501,9 +1587,34 @@
     <string name="vpn_settings_missing">此设备没有 VPN 设置界面</string>
     <string name="kill_switch">急停开关</string>
     <string name="kill_switch_summary">在 VPN 模式下阻止 Throne 之外的所有流量，即使没有运行任何配置</string>
+    <string name="kill_switch_summary_root">在 VPN 和 Root 模式下阻止 Throne 之外的所有流量，即使没有运行任何配置</string>
     <string name="kill_switch_blocking">急停开关正在拦截流量</string>
     <string name="kill_switch_disable">禁用急停开关</string>
     <string name="kill_switch_blocks_request">没有配置运行时，急停开关会阻止这个请求。</string>
+    <string name="network_actions">按网络执行操作</string>
+    <string name="network_actions_sum">在所选网络上暂停 VPN 或切换配置</string>
+    <string name="network_actions_other_wifi">其他 Wi-Fi 网络</string>
+    <string name="network_actions_wifi">Wi-Fi 网络</string>
+    <string name="network_actions_add">添加 Wi-Fi 网络</string>
+    <string name="network_actions_none">无操作</string>
+    <string name="network_actions_pause">暂停 VPN</string>
+    <string name="network_actions_switch">切换到配置</string>
+    <string name="network_actions_profile_gone">已删除的配置</string>
+    <string name="network_actions_name">Wi-Fi 名称</string>
+    <string name="network_actions_name_exists">此网络已在列表中。</string>
+    <string name="network_actions_paused">已暂停：%s</string>
+    <string name="network_actions_mobile_data">移动数据</string>
+    <string name="network_actions_resume">恢复</string>
+    <string name="network_actions_blocked_kill_switch">急停开关开启时不会暂停 VPN。</string>
+    <string name="network_actions_blocked_lockdown">Android 阻止不使用 VPN 的连接时不会暂停 VPN。</string>
+    <string name="network_actions_blocked_proxy">「仅代理」模式不会暂停。</string>
+    <string name="network_start_failed_title">Throne 未连接</string>
+    <string name="network_start_failed_text">网络变化后连接失败。点按查看原因。</string>
+    <string name="database_damaged_title">数据库已损坏</string>
+    <string name="database_damaged_text">Throne 保留了损坏的文件，并以空数据库启动。如有备份，请恢复。</string>
+    <string name="database_open_failed">无法打开数据库</string>
+    <string name="database_open_failed_text">%s\n\n没有删除任何数据。如果存储空间已满，请清理后重试。如果仍无法打开，可改用空数据库启动：旧文件会保留，之后可恢复备份。</string>
+    <string name="database_start_empty">以空数据库启动</string>
     <string name="warp_api_hosts">注册域名</string>
     <string name="warp_api_hosts_message">每行一个域名。按顺序尝试，使用第一个接受注册的域名。留空则使用 %s。</string>
     <string name="warp_core_unreachable">无法连接核心。</string>
@@ -1531,7 +1642,6 @@
     <string name="warp_peer_public_key">对端公钥</string>
     <string name="warp_peer_public_key_message">服务器公钥的 Base64 DER。设置后将固定服务器证书。</string>
     <string name="warp_private_key">私钥</string>
-    <string name="warp_proxy_not_started">请求使用代理但未启动配置。</string>
     <string name="warp_public_key">公钥</string>
     <string name="warp_registration">注册</string>
     <string name="warp_reserved">Reserved</string>
@@ -1583,12 +1693,12 @@
     <string name="widget_toggle">启动或停止</string>
     <string name="widget_toggle_description">一键启动或停止 VPN</string>
     <string name="widget_toggle_name">开关</string>
-    <string name="wifi_location_off_message">定位已关闭，而 Android 在定位关闭时会隐藏 Wi-Fi 名称。请开启定位以便 Wi-Fi 规则匹配。</string>
-    <string name="wifi_permission_background_message">Throne 关闭后 VPN 仍保持运行，因此 Wi-Fi 规则也需要始终拥有定位权限。请在下一屏选择「始终允许」。</string>
+    <string name="wifi_location_off_message">定位已关闭，而 Android 在定位关闭时会隐藏 Wi-Fi 名称。请开启定位，以便 Throne 读取名称。</string>
+    <string name="wifi_permission_background_message">Throne 关闭后 VPN 仍保持运行，因此还需要始终允许位置权限。请在下一屏选择「始终允许」。</string>
     <string name="wifi_permission_continue">继续</string>
-    <string name="wifi_permission_message">匹配 Wi-Fi 名称（SSID）或接入点（BSSID）的规则需要精确位置权限：没有该权限时 Android 会向应用隐藏已连接的 Wi-Fi。Throne 只读取已连接的网络，绝不读取你的位置。</string>
-    <string name="wifi_permission_settings_message">位置权限被拒绝。请在应用设置中允许，Wi-Fi 规则才能匹配。</string>
-    <string name="wifi_permission_title">Wi-Fi 规则</string>
+    <string name="wifi_permission_message">没有精确位置权限时，Android 会向应用隐藏已连接的 Wi-Fi。Throne 需要该权限来读取网络名称（SSID）和接入点（BSSID），绝不读取你的位置。</string>
+    <string name="wifi_permission_settings_message">位置权限被拒绝。请在应用设置中允许，以便 Throne 读取 Wi-Fi 名称。</string>
+    <string name="wifi_permission_title">读取 Wi-Fi 名称</string>
     <string name="wifi_rule_needs_location">匹配需要位置权限；保存规则时会请求</string>
     <string name="wifi_rules_inactive_text">读取 Wi-Fi 名称需要位置权限。点按以允许。</string>
     <string name="wifi_rules_inactive_title">Wi-Fi 规则未启用</string>
@@ -1597,7 +1707,6 @@
     <string name="wireguard_udp_timeout">UDP 超时</string>
     <string name="wireguard_worker_count">工作线程数</string>
     <string name="ws_heartbeat_period">心跳周期</string>
-    <string name="xhttp_download_settings">下载设置（JSON）</string>
     <string name="xdrive_settings">XDRIVE 设置</string>
     <string name="xdrive_tuning">XDRIVE 调优</string>
     <string name="xdrive_service">服务</string>
@@ -1657,19 +1766,6 @@
     <string name="xray_kcp_max_sending_window_hint">等待发送或等待确认的最大数据量；不小于 MTU。</string>
     <string name="xray_xdns_resolvers">解析器</string>
     <string name="xray_xdns_resolvers_hint">每行一个。将替换最终掩码中的解析器；留空则保留它们。</string>
-    <string name="xhttp_no_grpc_header">无 gRPC 头</string>
-    <string name="xhttp_no_sse_header">无 SSE 头</string>
-    <string name="xhttp_padding_bytes">填充字节</string>
-    <string name="xhttp_sc_max_buffered_posts">最大缓冲 POST 数</string>
-    <string name="xhttp_sc_max_each_post_bytes">每次 POST 最大字节数</string>
-    <string name="xhttp_sc_min_posts_interval_ms">POST 最小间隔（毫秒）</string>
-    <string name="xhttp_sc_stream_up_server_secs">Stream-up 服务器秒数</string>
-    <string name="xhttp_xmux_c_max_reuse_times">XMUX 最大复用次数</string>
-    <string name="xhttp_xmux_h_keep_alive_period">XMUX 保活周期</string>
-    <string name="xhttp_xmux_h_max_request_times">XMUX 最大请求次数</string>
-    <string name="xhttp_xmux_h_max_reusable_secs">XMUX 最大可复用秒数</string>
-    <string name="xhttp_xmux_max_concurrency">XMUX 最大并发数</string>
-    <string name="xhttp_xmux_max_connections">XMUX 最大连接数</string>
     <string name="log_level">日志级别</string>
     <string name="xray_finalmask">Finalmask</string>
     <string name="xray_log_level">Xray 日志级别</string>
@@ -1737,11 +1833,11 @@
     <plurals name="profiles_selected">
         <item quantity="other">已选择 %d 项</item>
     </plurals>
-    <plurals name="route_endpoints_notice">
-        <item quantity="other">有 %d 个桌面端点配置（OpenVPN / OpenConnect / IKEv2）随此路由配置保留，但不会在 Android 上运行。</item>
-    </plurals>
     <plurals name="route_export_dropped">
         <item quantity="other">有 %d 条规则因其服务器配置已不存在而被省略。</item>
+    </plurals>
+    <plurals name="route_export_endpoints_dropped">
+        <item quantity="other">已略过 %d 个端点：其配置档已不存在，或无法将其密钥排除在链接之外。</item>
     </plurals>
     <plurals name="route_item_rules">
         <item quantity="other">%d 条规则</item>
@@ -1754,6 +1850,9 @@
     </plurals>
     <plurals name="route_rule_sets_refreshed">
         <item quantity="other">已刷新 %d 个远程规则集</item>
+    </plurals>
+    <plurals name="route_rules_selected">
+        <item quantity="other">已选择 %d 条规则</item>
     </plurals>
     <plurals name="route_update_complete">
         <item quantity="other">已更新 %d 个远程路由配置。</item>
@@ -1808,11 +1907,11 @@
     <string name="xray_geo_save_failed">无法保存 %s</string>
     <string name="xray_geo_aborted">已中止</string>
     <string name="xray_geo_not_downloadable">某个 Xray 配置需要 %s，但无法自动下载：只有 geoip.dat 与 geosite.dat 有下载来源。</string>
-    <string name="xray_geo_start_download_failed">%s\n请检查「设置 › 核心 › Xray Geo 资源」中的来源，或使用其他配置连接后在那里点按「立即下载」。</string>
+    <string name="xray_geo_start_download_failed">%s\n请检查「设置 › 路由 › Xray Geo 资源」中的来源，或使用其他配置连接后在那里点按「立即下载」。</string>
     <string name="xray_geo_some_category">某个类别</string>
-    <string name="xray_geo_missing_category">Xray 配置「%1$s」需要「%2$s」，但已安装的 %3$s 中不包含它。从同一来源重新下载无济于事：请在「设置 › 核心 › Xray Geo 资源」中选择提供它的来源。</string>
-    <string name="xray_geo_missing_file">Xray 配置「%1$s」需要 %2$s，但尚未安装。请在「设置 › 核心 › Xray Geo 资源」中下载。</string>
-    <string name="xray_geo_test_warning_title">部分 Xray 配置未测试</string>
+    <string name="xray_geo_missing_category">Xray 配置「%1$s」需要「%2$s」，但已安装的 %3$s 中不包含它。从同一来源重新下载无济于事：请在「设置 › 路由 › Xray Geo 资源」中选择提供它的来源。</string>
+    <string name="xray_geo_missing_file">Xray 配置「%1$s」需要 %2$s，但尚未安装。请在「设置 › 路由 › Xray Geo 资源」中下载。</string>
+    <string name="test_warning_title">部分配置未测试</string>
     <string name="route_summary_metered">按流量计费网络</string>
     <string name="route_rule_unknown_apps">未知应用</string>
     <string name="route_rule_unknown_apps_desc">无法识别所属应用的连接</string>
@@ -1880,10 +1979,8 @@
     <string name="show_config_security">显示配置安全性</string>
     <string name="show_config_security_sum">在配置列表中于类型旁显示每个配置的安全性，例如 \"Trojan (WebSocket+TLS)\"。不安全的配置会带有警告标记。</string>
     <string name="route_rule_tls_fragment">TLS 分片</string>
-    <string name="route_rule_tls_fragment_sum">将 TLS 握手拆分为多个 TCP 报文段，以绕过简单的 SNI 过滤</string>
     <string name="route_rule_tls_fragment_fallback_delay">TLS 分片回退延迟</string>
     <string name="route_rule_tls_fragment_fallback_delay_hint">无法测量等待时间时，各报文段之间等待多久，格式为时长，如 500ms（默认值）</string>
-    <string name="route_rule_tls_record_fragment_sum">将 TLS 握手拆分为多个 TLS 记录</string>
     <string name="picker_copy_to_proxied_apps">复制到分应用代理</string>
     <string name="picker_copy_none">没有可复制的应用：「未知应用」无法列入分应用代理</string>
     <string name="picker_copy_done">分应用代理已更新。重载服务后生效。</string>
@@ -2038,6 +2135,7 @@
     <string name="validation_regex">无效的正则表达式：%1$s。</string>
     <string name="validation_json">不是有效的 JSON：%1$s（第 %2$s 行，第 %3$s 列）。</string>
     <string name="validation_json_object">必须是 JSON 对象。</string>
+    <string name="validation_string">必须是一个字符串。</string>
     <string name="validation_item">第 %1$s 项：%2$s</string>
     <string name="validation_item_echo">第 %1$s 项（\"%2$s\"）：%3$s</string>
     <string name="validation_value_ignored">%1$s 该值已被忽略。</string>
@@ -2045,7 +2143,6 @@
     <string name="validation_json_list_type">应为文本或文本列表，因此该值已被忽略。</string>
     <string name="validation_json_list_items">列表中不是文本的项已被忽略。</string>
     <string name="validation_header_pipe">不能包含 \"|\"，它在分享链接中用于分隔请求头。</string>
-    <string name="validation_header_pairs">请写成以空格分隔的 Name=value 对，值含空格时请加引号，例如 User-Agent=\"Mozilla/5.0\" X-Token=abc。</string>
     <string name="validation_sni_port">只需输入域名，不要带端口。</string>
     <string name="validation_fragment_size_zero">最大分片至少为 1 字节，例如 10-100。</string>
     <string name="validation_fragment_size_large">当 ClientHello 非常大时，超过 400 字节的分片可能导致连接失败；最大值不超过 400 则始终安全。</string>
@@ -2142,9 +2239,6 @@
     <string name="validation_import_web_page">服务器返回的是网页而不是订阅。</string>
     <string name="validation_import_none">未找到任何配置。</string>
     <string name="validation_import_problems">问题：</string>
-    <plurals name="validation_import_not_saved">
-        <item quantity="other">有 %1$d 个配置无法保存到数据库。</item>
-    </plurals>
     <string name="validation_dns_empty">DNS 地址为空。</string>
     <string name="validation_dns_dhcp_interface">请在 dhcp:// 后填写接口名称，或使用 dhcp://auto。</string>
     <string name="validation_dns_bad_interface">\"%1$s\" 不是有效的接口名称。</string>
@@ -2175,10 +2269,7 @@
     <string name="validation_tls_reality_spoof">REALITY 不能与 TLS 伪装同时使用。请将 TLS 伪装设为关闭。</string>
     <string name="validation_tls_pins_with_certificate">自定义证书不能与证书固定同时使用；请只保留其中一个。</string>
     <string name="validation_tls_client_pair">请同时设置客户端证书和客户端密钥。</string>
-    <string name="validation_tls_spoof_needs_sni">TLS 伪装需要 SNI。请关闭「禁用 SNI」，或将 TLS 伪装设为关闭。</string>
-    <string name="validation_tls_spoof_needs_domain">TLS 伪装需要域名作为 SNI。请在 SNI 中填写域名，或将 TLS 伪装设为关闭。</string>
-    <string name="validation_tls_spoof_same_sni">伪装 SNI 必须与真实 SNI 不同。</string>
-    <string name="validation_tls_spoof_ignored">在使用 uTLS 指纹且开启 TLS 分片或记录分片时，会跳过 TLS 伪装。</string>
+    <string name="validation_tls_fragment_both">TLS 分片和记录分片不能同时开启，因此忽略了记录分片。</string>
     <string name="validation_tls_reality_pqv">sing-box 无法验证 REALITY 的 ML-DSA-65 密钥，而忽略它会削弱对服务器的校验。只有运行在 Xray 上的 VLESS 配置支持它。</string>
     <string name="validation_tls_reality_short_id_build">REALITY 短 ID 无效：最多 16 个十六进制字符，且字符数为偶数。</string>
     <string name="validation_transport_headers_pairs">请求头必须按名称和值交替排列，并以 | 分隔，例如 User-Agent|curl，因此已被忽略。</string>
@@ -2196,7 +2287,6 @@
     <string name="validation_xray_download_network">下载链路也必须使用 XHTTP：请写成 \"network\": \"xhttp\"。</string>
     <string name="validation_xray_download_address">请添加下载服务器的地址，例如 \"address\": \"dl.example.com\"。</string>
     <string name="validation_xray_download_port">必须是 1 到 65535 的端口号，不加引号，例如 \"port\": 443。</string>
-    <string name="validation_xray_headers_pairs">请求头必须按名称和值交替排列，并以 | 分隔，例如 User-Agent|curl，因此已被忽略。</string>
     <string name="validation_xray_extra_invalid">extra 的值不是有效的 JSON 对象，因此已被忽略。</string>
     <string name="validation_xray_extra_top_level_ignored">Xray 在 extra 旁只读取 host、path 和 mode，因此这些键已被忽略。</string>
     <string name="validation_xray_finalmask_json">finalmask 的值不是有效的 JSON（%1$s），因此已被忽略。</string>
@@ -2211,6 +2301,7 @@
     <string name="validation_xray_pinned_sha256">必须是十六进制的 SHA-256（64 个字符，可带冒号）。</string>
     <string name="validation_xray_ech_config">必须是 base64 的 ECHConfigList，或使用 domain+https://dns/dns-query 通过 DNS 获取。</string>
     <string name="validation_xray_ech_domain">通过 DNS 获取 ECH 需要域名形式的 SNI；否则请写成 domain+https://dns/dns-query。</string>
+    <string name="validation_xray_ech_link_on">Xray 需要 ECH 配置或用于查询它的 DNS 服务器，因此 ECH 保持关闭。</string>
     <string name="validation_xray_spiderx">必须以 / 开头，例如 /search?q=1。</string>
     <string name="validation_xray_headers_host">请移除 Host 请求头，改在主机字段中填写主机。</string>
     <string name="validation_xray_padding_bounds">上下界都必须大于 0，例如 100-1000。</string>
@@ -2231,7 +2322,7 @@
     <string name="validation_xray_vless_padding_format">每个填充部分必须是用短横线连接的三个数字，例如 100-111-1111。</string>
     <string name="validation_xray_vless_padding_first">第一个填充部分的概率必须至少为 100，长度至少为 35，例如 100-111-1111。</string>
     <string name="validation_xray_vless_padding_total">填充长度之和可能超过 65553 字节。</string>
-    <string name="validation_xray_vless_vision">XTLS Vision 需要 raw 网络配合 TLS 或 REALITY，或配合 VLESS 加密：请更改网络或安全类型，或清除 flow。</string>
+    <string name="validation_xray_vless_vision">XTLS Vision 需要不带 HTTP 头部的 raw 网络配合 TLS 或 REALITY，或配合 VLESS 加密：请更改网络或安全类型，或清除 flow。</string>
     <string name="validation_xray_xdrive_no_link">XDRIVE 没有分享链接格式。请改为导入服务器的 JSON 配置。</string>
     <string name="validation_xray_xdrive_service">必须是 google-drive、s3、template 或 local。</string>
     <string name="validation_xray_xdrive_folder_local">请输入两端共享的目录。</string>
@@ -2287,6 +2378,7 @@
     <string name="validation_naive_extra_headers_format">请将每个请求头写成 Name=\"value\"，例如 X-Username=\"user\" X-Password=\"pass\"。</string>
     <string name="validation_naive_header_name">请求头名称 \"%1$s\"：%2$s</string>
     <string name="validation_naive_header_line">没有名称和冒号的请求头行已被忽略；请将每行写成 Name: value。</string>
+    <string name="validation_naive_protocol">只支持 https 和 quic 协议，因此无法访问这个服务器。</string>
     <string name="validation_trusttunnel_client_random">请使用 1 到 32 字节的十六进制，可后接相同长度的 /mask，例如 a0b0/f0f0。</string>
     <string name="validation_trusttunnel_credentials">TrustTunnel 需要同时设置用户名和密码。</string>
     <string name="validation_trusttunnel_client_random_ech">客户端随机值不能与 ECH 同时使用。</string>
@@ -2326,7 +2418,8 @@
     <string name="validation_wg_no_endpoint">[Peer] 部分没有 Endpoint，例如 vpn.example.com:51820。</string>
     <string name="validation_wg_peers">在 %1$s 个节点中，只使用第一个。</string>
     <string name="validation_wg_address_required">至少需要一个本地地址，例如 10.0.0.2/32。</string>
-    <string name="validation_oc_server_path_query">请移除从 ? 或 # 开始的部分；服务器只接受 /vpn 这样的路径。</string>
+    <string name="validation_oc_server_path_fragment">请移除从 # 开始的部分。</string>
+    <string name="validation_oc_server_path_query">请移除从 ? 开始的部分；只有 AnyConnect 服务器接受它。</string>
     <string name="validation_oc_server_path_percent" formatted="false">% 后面必须是转义序列，例如 %20。</string>
     <string name="validation_oc_mtu_floor">核心会把低于 576 的值提高到 576。</string>
     <string name="validation_oc_fingerprint_colons">指纹的字节之间不要带冒号，或写成 sha1:、sha256: 或 pin-sha256: 形式。</string>
@@ -2347,9 +2440,6 @@
     <string name="validation_oc_csd_wrapper_removed">已从导入的配置中移除 CSD 包装器路径；如果你信任它，请在「原始 JSON」中重新设置。</string>
     <string name="validation_oc_hip_wrapper_removed">已从导入的配置中移除 HIP 包装器路径；如果你信任它，请在「原始 JSON」中重新设置。</string>
     <string name="validation_oc_tncc_wrapper_removed">已从导入的配置中移除 TNCC 包装器路径；如果你信任它，请在「原始 JSON」中重新设置。</string>
-    <string name="validation_oc_profile_empty">OpenConnect 配置为空。</string>
-    <string name="validation_oc_anyconnect_no_usable_host">AnyConnect 配置中没有此端点可用的主机条目。</string>
-    <string name="validation_oc_no_options">未找到 OpenConnect 选项。</string>
     <string name="validation_oc_no_server">未找到 OpenConnect 服务器地址。</string>
     <string name="validation_oc_protocol_unsupported">不支持 OpenConnect 协议“%1$s”；请使用 anyconnect、nc、gp、pulse、f5 或 fortinet。</string>
     <string name="validation_oc_compression_unknown">未知的压缩模式，已忽略：%1$s</string>
@@ -2389,6 +2479,15 @@
     <string name="validation_ikev2_nat_port_ignored">只有 UDP 传输使用此端口，因此它被忽略。</string>
     <string name="validation_ikev2_tcp_fallback_ignored">TCP 传输无需回退，因此此项被忽略。</string>
     <string name="validation_ikev2_tcp_fallback_port_ignored">只有 TCP 回退使用此端口，因此它被忽略。</string>
+    <string name="validation_sstp_tls_forced">SSTP 始终基于 TLS 运行，因此已开启 TLS。</string>
+    <string name="validation_sstp_eap_tls_certificate">EAP-TLS 需要客户端证书。</string>
+    <string name="validation_sstp_peap_credentials">PEAP 需要用户名和密码或客户端证书。</string>
+    <string name="validation_sstp_method_password">除 EAP-TLS 和 PEAP 外的方法需要用户名和密码。</string>
+    <string name="validation_sstp_inner_tls">设置客户端证书后，内层 TLS 不再使用 TLS 的证书、固定或不安全设置；请在“内层 TLS”中单独设置。</string>
+    <string name="validation_tailscale_default_route">不要通告默认路由；请改为开启“通告出口节点”。</string>
+    <string name="validation_tailscale_exit_node">将自身通告为出口节点的节点不能再使用其他出口节点；请清除出口节点，或关闭“通告出口节点”。</string>
+    <string name="validation_tailscale_derp_region">DERP 区域属于控制服务器；要使用自己的服务器，请清除该区域。</string>
+    <string name="validation_tailscale_derp_options">这些 DERP 服务器选项不被支持，已被忽略：%1$s。</string>
     <string name="validation_ovpn_interval_min">必须为 0 或至少 1s。</string>
     <string name="validation_ovpn_cipher_colons">请用逗号而不是冒号分隔密码。</string>
     <string name="validation_ovpn_cipher_name">不是 OpenVPN 密码名称。请使用 AES-256-GCM、CHACHA20-POLY1305 或 AES-256-CBC 这样的名称。</string>
@@ -2397,7 +2496,7 @@
     <string name="validation_ovpn_eku">请使用 TLS Web Server Authentication 这样的名称，或 1.3.6.1.5.5.7.3.1 这样的 OID。</string>
     <string name="validation_ovpn_empty_entry">请移除两个冒号之间的空条目。</string>
     <string name="validation_ovpn_tls_cipher">\"%1$s\" 不是核心支持的 TLS 1.2 密码套件，例如 ECDHE-RSA-AES256-GCM-SHA384。</string>
-    <string name="validation_ovpn_tls_group">\"%1$s\" 不是核心支持的 TLS 组。请使用 X25519、P-256、P-384 或 P-521，以冒号分隔。</string>
+    <string name="validation_ovpn_tls_group">\"%1$s\" 不是核心支持的 TLS 组。请使用 X25519、X25519MLKEM768、P-256、P-384 或 P-521，以冒号分隔。</string>
     <string name="validation_ovpn_fragment">必须为 0（关闭）或至少 68。</string>
     <string name="validation_ovpn_remote_brackets">IPv6 地址请不要加方括号。</string>
     <string name="validation_ovpn_static_unused">静态密钥模式不使用此设置；请清除它，或将模式切换为 TLS。</string>
@@ -2442,7 +2541,6 @@
     <string name="validation_ovpn_note_unknown_transport">未知的传输方式：proto %1$s</string>
     <string name="validation_ovpn_note_ipv6_address">已忽略无法读取的 IPv6 接口地址：%1$s</string>
     <string name="validation_ovpn_note_credentials_file">凭据保存在 %1$s 中；请在配置编辑器中输入它们。</string>
-    <string name="validation_ovpn_note_crl_dir">不支持哈希目录形式的 CRL；请让 `crl-verify` 指向 PEM 或 DER 文件。</string>
     <string name="validation_ovpn_note_route_symbolic">已忽略符号路由目标：route %1$s</string>
     <string name="validation_ovpn_note_route_unreadable">已忽略无法读取的路由：%1$s</string>
     <string name="validation_ovpn_note_redirect_flag">redirect-gateway 标志在 sing-box 中没有对应项：%1$s</string>
@@ -2464,6 +2562,10 @@
     <string name="validation_custom_tor_option_name">已从导入的配置中移除名称无效的 Tor 选项：选项名称只能包含字母、数字和下划线，如 UseBridges。</string>
     <string name="validation_custom_tor_plugin">已从导入的配置中移除 Tor 选项 %1$s：它会让 Tor 在此设备上启动程序。</string>
     <string name="validation_custom_wrapper_path">已从导入的配置中移除 %1$s 包装器路径；只有信任该程序时才重新添加。</string>
+    <string name="validation_custom_tailscale_ssh">已从导入的配置中移除 Tailscale SSH 服务器：它会让该 tailnet 中的设备在此设备上打开 shell。</string>
+    <string name="validation_custom_tailscale_taildrop">已从导入的配置中移除 Taildrop 文件夹：该 tailnet 中的设备可以向其中放置文件。收到的文件现在会保存到默认文件夹。</string>
+    <string name="validation_custom_tailscale_state">已从导入的配置中移除 Tailscale 状态文件夹：它可能会复用另一个配置的 Tailscale 设备。现在改用默认状态文件夹。</string>
+    <string name="validation_custom_netbird_state">已从导入的配置中移除 NetBird 状态文件夹：它可能会复用另一个配置的 NetBird 设备。现在改用默认状态文件夹。</string>
     <string name="validation_custom_opens_port">已从导入的配置中移除：它会在此设备上开放一个其他设备可访问的端口。</string>
     <string name="validation_custom_writes_file">已从导入的配置中移除：它会在此设备上按发送者选定的路径写入文件。</string>
     <string name="validation_custom_xray_reverse">已从导入的配置中移除反向代理：它会让服务器访问此设备及其网络。</string>
@@ -2558,8 +2660,6 @@
     <string name="validation_route_domain_lowercase">核心比较的是小写主机名，所以这永远不会匹配；请写成小写。</string>
     <string name="validation_route_override_address_brackets">IPv6 地址请写成 2001:db8::1 或 [2001:db8::1]；端口应填入 override_port。</string>
     <string name="validation_route_override_address_port">请把端口填入 override_port，这里只填地址，如 1.2.3.4 或 example.com。</string>
-    <string name="validation_route_spoof_ip">IP 地址不会发送服务器名称；请使用 www.example.com 这样的主机名。</string>
-    <string name="validation_route_spoof_port">只写主机名，不要带端口。</string>
     <string name="validation_route_outbound_invalid">不是有效的出站；请选择其他出站。</string>
     <string name="validation_route_outbound_missing">该出站配置已不存在；请选择其他出站。</string>
     <string name="validation_route_outbound_unroutable">路由规则不能使用 \"%1$s\"：不支持额外核心配置和完整配置。请选择其他出站。</string>
@@ -2571,14 +2671,18 @@
     <string name="validation_route_process_name_path">只写程序的文件名，如 chrome.exe；带路径的名称永远不会匹配。要匹配完整路径，请改用进程路径条件。</string>
     <string name="validation_route_process_path_absolute">请写完整路径，如 C:\\Program Files\\App\\app.exe 或 /usr/bin/app。</string>
     <string name="validation_route_rule_set_unknown">未知规则集。使用内置名称，如 geosite-google，或 .srs 或 .json 规则集文件的 http(s) URL。</string>
-    <string name="validation_route_fragment_exclusive">路由选项规则不能同时开启 tls_fragment 和 tls_record_fragment；请保留其中一个，或使用同时接受两者的路由规则。</string>
-    <string name="validation_route_options_empty">路由选项规则必须至少设置一个选项：override_address、override_port、tls_fragment、tls_record_fragment 或 tls_spoof。</string>
-    <string name="validation_route_fallback_delay_unused">除非开启 tls_fragment，否则不起作用。</string>
+    <string name="validation_route_options_empty">路由选项规则必须至少设置一个选项：override_address、override_port、tls_fragment 或 tls_spoof。</string>
+    <string name="validation_route_rule_record_ignored">规则 \"%1$s\"：tls_fragment 和 tls_record_fragment 不能同时开启，因此忽略了 tls_record_fragment。</string>
+    <string name="validation_route_disorder_proxied">乱序需要直连出站；通过代理时每个连接都会失败。</string>
+    <string name="validation_route_fallback_delay_unused">除非 tls_fragment 为 segment，否则不起作用。</string>
     <string name="validation_route_no_drop_unused">对 drop 方式不起作用。</string>
     <string name="validation_route_ignored_by_action">%1$s 规则会忽略它；它只适用于这些动作：%2$s。</string>
     <string name="validation_route_matches_all">此规则没有任何匹配条件，因此会匹配所有流量。</string>
     <string name="validation_route_catch_all">此规则没有条件，会匹配所有流量。请添加条件，或关闭此规则。</string>
     <string name="validation_route_issue">%1$s：%2$s</string>
+    <string name="validation_route_endpoint_refused">共享端点 %1$s 未被导入：%2$s</string>
+    <string name="validation_route_endpoint_warning">共享端点 %1$s 导入时带警告：%2$s</string>
+    <string name="validation_route_endpoint_secrets">%1$s 共享的端点不含密钥和密码。</string>
     <string name="validation_route_issue_value">%1$s（\"%2$s\"）：%3$s</string>
     <string name="validation_route_rule_warning">规则 \"%1$s\"：%2$s</string>
     <string name="validation_route_rule_dropped">规则 \"%1$s\" 已被丢弃：%2$s</string>
@@ -2591,8 +2695,6 @@
     <string name="validation_route_rule_single_value">规则 \"%1$s\"：%2$s 只接受一个值，因此只保留了 \"%3$s\"。</string>
     <string name="validation_route_default_outbound">默认出站 \"%1$s\" 未知，因此使用代理。</string>
     <string name="validation_route_rule_not_object">规则 #%1$s 不是 JSON 对象，已被跳过。</string>
-    <string name="validation_route_simple_prefix">请以 domain:、suffix:、keyword:、regex:、ruleset:、ip:、processName: 或 processPath: 开头。</string>
-    <string name="validation_route_simple_value">请在 \"%1$s:\" 之后添加值。</string>
     <string name="validation_form_title">输入无效</string>
     <string name="validation_form_fix">请先修正以下问题再保存：</string>
     <string name="validation_form_warnings">警告：</string>
@@ -2611,7 +2713,9 @@
     <string name="validation_chain_xray_full_configs">一条链中只能有一个自定义 Xray 配置。</string>
     <string name="validation_chain_xray_full_config_mixed">自定义 Xray 配置不能与其他 Xray 配置处于同一条链。</string>
     <string name="validation_chain_xray_full_config_last">自定义 Xray 配置只能作为最后一跳；请把它移到列表顶部。</string>
+    <string name="validation_chain_direct_last">直连配置只能作为最后一跳；请把它移到列表顶部。</string>
     <string name="validation_chain_transitions">该链在 sing-box 与 Xray 之间切换得太频繁；请把 Xray 的跳放在一起，位于 sing-box 的跳之间。</string>
+    <string name="validation_chain_disorder_hop">第 %1$d 跳使用 TLS 分片 Disorder (乱序)，它只在最上面的一跳有效。</string>
     <plurals name="validation_chain_dropped">
         <item quantity="other">有 %1$d 个跳已不存在，因此被省略；保存时会将其移除。</item>
     </plurals>
@@ -2644,7 +2748,7 @@
     <string name="dns_route_override_note">当前路由配置 \"%1$s\" 使用自己的 DNS 服务器，因此下方的服务器和行为仅适用于其他路由配置。</string>
     <string name="validation_route_dns_remote">远程 DNS \"%1$s\"：%2$s</string>
     <string name="validation_route_dns_direct">直连 DNS \"%1$s\"：%2$s</string>
-    <string name="validation_route_dns_final">默认 DNS 服务器必须是远程或直连，不能是 \"%1$s\"。</string>
+    <string name="validation_route_dns_final">默认 DNS 服务器必须是 auto、remote 或 direct，不能是 \"%1$s\"。</string>
     <string name="validation_route_dns_dropped">该路由配置自己的 DNS 设置已被丢弃，因此改用全局设置：%1$s</string>
     <string name="route_dns_global_servers">远程 %1$s，直连 %2$s</string>
     <string name="warp_api_tls_fragment_title">WARP 注册时的 TLS 分片</string>
@@ -2711,12 +2815,14 @@
     <string name="validation_autoselector_tier_count">按优先级顺序选择时，请至少添加一个层级。</string>
     <string name="autosel_status_on_tier">自动选择使用 %1$s，层级 %2$d（%4$d 个中 %3$d 个可用）</string>
     <string name="autosel_detail_suspect">%d 个存疑</string>
+    <string name="autosel_detail_stalled">%d 个断流</string>
     <string name="autosel_state_suspect">存疑</string>
     <string name="autosel_note_recovering_checks">恢复中——%2$d 次检查已通过 %1$d 次</string>
     <string name="autosel_note_recovering_in">恢复中——%d 秒后移回</string>
     <string name="autosel_note_recovering">恢复中</string>
     <string name="autosel_note_suspect_in">真实连接失败——%d 秒后重试</string>
     <string name="autosel_note_suspect">真实连接失败——即将重试</string>
+    <string name="autosel_note_stalled">一旦传输数据，连接就会断流</string>
     <string name="autosel_footer_tier">正在使用层级 %1$d：%2$s。</string>
     <string name="autosel_footer_failback">更高层级的配置连续通过 %1$d 次检查且 %2$d 秒内无失败后，将移回该层级。</string>
     <plurals name="autosel_footer_sites">
@@ -2747,13 +2853,13 @@
     <string name="chain_step_landing_works">所有跳均可用，其后的分组落地代理也可用（%1$s）。</string>
     <string name="chain_step_landing_fails_through">所有跳均可用，但分组的落地代理经由它们失败。</string>
     <string name="chain_step_landing_unavailable">所有跳均可用，但分组的落地代理不可用。</string>
+    <string name="chain_step_landing_stalls">所有跳均可用，但分组的落地代理会断流。</string>
     <string name="chain_step_all_work">每一跳经由其上方的跳均可用。</string>
     <string name="chain_step_hops_changed">测试期间跳发生了变化；请重新测试。</string>
     <string name="chain_step_busy">另一个测试正在运行；请在其结束后重试。</string>
     <string name="chain_step_no_answer">核心未响应测试</string>
     <string name="chain_step_no_hops">该链没有跳</string>
     <string name="chain_step_hop_missing">该链的某一跳已不存在</string>
-    <string name="chain_step_group_proxy_missing">分组的前置或落地代理已不存在</string>
     <string name="chain_step_group_proxy_invalid">分组的前置或落地代理无效；详情见日志</string>
     <string name="chain_step_untestable">含自定义 Xray 配置跳的链无法测试</string>
     <string name="route_tester">路由查询</string>
@@ -2803,6 +2909,8 @@
     <string name="route_tester_resolve">域名解析(Throne)</string>
     <string name="route_tester_dns_hijack">DNS 劫持(Throne)</string>
     <string name="route_tester_dns_in_guard">DNS 入站防护(Throne)</string>
+    <string name="route_tester_excluded_apps">被排除的应用(Throne)</string>
+    <string name="route_tester_endpoint_gate">端点：%1$s</string>
     <string name="route_tester_tunnel_gate">隧道网关(Throne)</string>
     <string name="route_tester_block_final">阻止其余流量(Throne)</string>
     <string name="route_tester_action_route_to">路由到 %1$s</string>
@@ -2848,15 +2956,37 @@
     <string name="service_category_social">社交</string>
     <string name="service_category_reputation">IP 信誉</string>
     <string name="service_category_other">其他</string>
+    <string name="validation_hop_chain">链不能作为另一条链的跳，也不能作为分组的前置或落地代理。</string>
+    <string name="validation_hop_unsupported">本应用无法使用该类型的配置。</string>
+    <string name="validation_group_proxy">分组 \"%1$s\" 的前置或落地代理在此无法使用：%2$s</string>
+    <string name="validation_group_front_proxy">分组 \"%1$s\" 不能使用 \"%2$s\" 作为前置代理；请在分组设置中选择其他代理。</string>
+    <string name="validation_group_landing_proxy">分组 \"%1$s\" 不能使用 \"%2$s\" 作为落地代理；请在分组设置中选择其他代理。</string>
+    <string name="validation_group_proxy_missing">分组 \"%1$s\" 的前置或落地代理已不存在。</string>
+    <string name="validation_handshake_missing">承载“%1$s”握手的配置档已被删除，请选择其他配置档。</string>
+    <string name="validation_handshake_loop">“%1$s”本身就经过“%2$s”，因此无法承载其握手。</string>
+    <string name="validation_handshake_no_udp">“%1$s”不支持 UDP，因此无法承载“%2$s”的握手。</string>
+    <string name="validation_handshake_unusable">“%1$s”无法承载“%2$s”的握手，请选择其他配置档。</string>
+    <string name="validation_group_path">\"%1$s\" 无法与其分组 \"%2$s\" 的前置或落地代理一起使用：%3$s</string>
+    <string name="validation_group_behind_front">\"%1$s\" 只能直接拨号，因此无法在其分组 \"%2$s\" 的前置代理之后运行。</string>
+    <string name="validation_route_outbound_group_proxy">路由规则不能使用 \"%1$s\"：其分组 \"%2$s\" 的前置或落地代理缺失、是链、是自动选择或完整配置。</string>
+    <string name="autosel_skip_group_proxy">所在分组的前置或落地代理无法使用</string>
+    <string name="autosel_skip_around">自动选择本身已经过的配置</string>
     <string name="validation_chain_selector_twice">一条链只能包含一个自动选择。</string>
     <string name="validation_chain_selector_custom">自动选择不能与自定义配置位于同一条链中。</string>
-    <string name="validation_selector_group_custom">自动选择所在分组不能将额外核心配置或自定义配置用作前置代理或落地代理。</string>
     <string name="chain_step_selector">包含自动选择的链无法逐跳测试；请改为测试其成员</string>
     <string name="autosel_status_paused_upstream">自动选择已暂停——无网络连接，或其前方的链跳已断开（保留 %d 个配置）</string>
     <string name="autosel_notice_exhausted_upstream">所有运行中的配置经由其前方的跳均已停止工作——正用下一批候选重建。</string>
-    <string name="validation_route_outbound_selector">自动选择器配置档不能用作路由规则出站。它们本身太重，无法用作辅助出站。</string>
     <string name="validation_route_outbound_chain_selector">路由规则不能使用链 \"%1$s\"：它包含自动选择，因此只能被启动。请选择其他出站。</string>
-    <string name="route_outbound_chain_selector">路由配置将流量发送到 %1$s，而它包含自动选择；这样的链只能被启动，不能用于路由规则</string>
+    <string name="validation_node_twice">%1$s 在此配置中会运行两次，但一个 Tailscale 或 NetBird 配置只能运行一次。</string>
+    <string name="validation_route_endpoint_missing">路由配置中列出的端点配置（id %1$s）已不存在。</string>
+    <string name="validation_route_endpoint_empty">%1$s 是路由配置的端点，但其内容为空或已损坏。</string>
+    <string name="validation_route_endpoint_hop_missing">%1$s 是路由配置的端点，但它的某一跳已不存在。</string>
+    <string name="validation_route_endpoint_not_vpn">%1$s 是路由配置的端点，因此它的最后一跳必须是 OpenVPN、OpenConnect、IKEv2、SSTP、Tailscale 或 NetBird 配置。</string>
+    <string name="validation_route_endpoint_hop_kind">路由配置端点 %1$s 的某一跳是完整配置、链或自动选择，不能在此使用。</string>
+    <string name="validation_route_endpoint_xray">路由配置端点 %1$s 的各跳不能运行在 Xray 核心上。</string>
+    <string name="validation_route_endpoint_used">%1$s 同时用作路由配置的端点，又被已启动的配置或路由规则使用；请从其中一处移除。</string>
+    <string name="validation_route_endpoint_twice">%1$s 在路由配置的端点中被使用了两次。</string>
+    <string name="test_skip_node">Tailscale 和 NetBird 配置无法测试</string>
     <string name="xray_full_config_tag_clash">自定义 Xray 配置使用了标签 \"%1$s\"，而 Throne 也会为另一个 Xray 配置生成这个标签；请在自定义配置中将其重命名</string>
     <string name="xray_full_config_selector_clash">自定义 Xray 配置的选择器 \"%1$s\" 也会匹配到 \"%2$s\"，而它是 Throne 为另一个 Xray 配置生成的；请在自定义配置中让该选择器更精确</string>
     <string name="grp_filter_countries">国家/地区</string>
@@ -2879,6 +3009,7 @@
     <string name="vpn_auth_notification_title">%1$s：需要登录</string>
     <string name="vpn_auth_notification_text">点按以登录。</string>
     <string name="vpn_auth_refused_title">%1$s：登录被拒绝</string>
+    <string name="vpn_auth_waiting_title">%1$s：等待批准</string>
     <string name="vpn_auth_refused_text">服务器拒绝了登录。</string>
     <string name="vpn_auth_title">需要登录</string>
     <string name="vpn_auth_answer">回答</string>
@@ -2886,10 +3017,15 @@
     <string name="vpn_auth_server_message">VPN 服务器发送了一条消息。</string>
     <string name="vpn_auth_open_url_hint">请在下方地址完成登录。服务器接受后，连接会自动继续。</string>
     <string name="vpn_auth_open_browser">在浏览器中打开</string>
+    <string name="vpn_auth_login_hint">在下方地址登录。服务器接受后，此窗口会自动关闭。</string>
+    <string name="vpn_auth_login_expired">登录代码已过期。</string>
+    <string name="vpn_auth_code">代码：%1$s</string>
+    <string name="vpn_auth_new_code">获取新代码</string>
     <string name="vpn_auth_done">完成</string>
     <string name="vpn_auth_browser_unsupported">此服务器要求在浏览器中进行单点登录 (SSO)，目前尚不支持。请在此取消并使用直接凭据，或在配置中设置身份验证 Cookie。</string>
     <string name="vpn_auth_unsupported">不支持的登录请求：%1$s</string>
     <string name="vpn_auth_refused">登录被拒绝</string>
+    <string name="vpn_auth_waiting">等待批准</string>
     <string name="vpn_auth_failed">连接失败</string>
     <string name="vpn_auth_refused_hint">在配置重新启动之前，该端点将保持断开。重新启动会断开所有已打开的连接。</string>
     <string name="vpn_auth_close">关闭</string>
@@ -2915,9 +3051,6 @@
     <string name="compound_test_fastest">组合测试：%2$d 个配置中仅最快的 %1$d 个进入服务检查。</string>
     <string name="compound_test_services_passed">组合测试：%2$d 个配置中有 %1$d 个可访问所选服务。</string>
     <string name="compound_test_finished">组合测试完成！</string>
-    <string name="route_rule_tls_fragment_handshake">握手</string>
-    <string name="route_rule_tls_fragment_records">记录</string>
-    <string name="route_rule_tls_fragment_both">握手 + 记录</string>
     <string name="backup_part_ip_lists">IP 列表与扫描</string>
     <string name="profiles_sort_original">原始顺序</string>
     <string name="profiles_show_in_rows">在列表中显示</string>
@@ -2973,7 +3106,6 @@
     <string name="scan_error_choose_list">请选择要扫描的 IP 列表</string>
     <string name="scan_error_list_empty">要扫描的 IP 列表为空</string>
     <string name="scan_error_result_list_empty">结果列表为空</string>
-    <string name="scan_error_pause_first">请先暂停扫描</string>
     <string name="scan_error_profile_invalid">配置无效；详情请查看日志</string>
     <string name="scan_error_cannot_point">无法将配置指向被扫描的地址</string>
     <string name="scan_error_unexpected">扫描因意外错误而停止</string>
@@ -3344,6 +3476,7 @@
     <string name="validation_import_wrapped_link">这个链接用于在另一个应用中添加订阅；未在此处添加。</string>
     <string name="validation_import_wrapped_encrypted">这个 %1$s:// 链接是为该应用加密的，因此 Throne 无法读取它。请向你的提供商索取未加密的订阅 URL。</string>
     <string name="validation_import_wrapped_no_url">这个 %1$s:// 链接不包含 http 或 https 订阅 URL。</string>
+    <string name="validation_import_web_address">这看起来是订阅地址，因此没有添加为配置。</string>
     <string name="validation_hwid_required">%1$s 只向发送本设备 ID (HWID) 的应用提供配置档，因此该分组保持不变。Throne 只会为你允许的订阅发送它。</string>
     <string name="validation_hwid_send_action">为这个订阅发送 HWID</string>
     <string name="validation_hwid_limit">%1$s 拒绝了本设备，因为该订阅的设备数已达上限，因此该分组保持不变。请在提供商的面板或机器人中移除一台设备，然后更新该分组。</string>
@@ -3375,13 +3508,16 @@
     <string name="validation_masque_uri">Throne 总是在 https://cloudflareaccess.com 打开隧道，因此需要这个地址的服务器会拒绝连接。</string>
     <string name="validation_masque_client_path_slash">必须以 / 开头。</string>
     <string name="validation_masque_client_path_chars">请使用不含空格的可打印 ASCII 字符。</string>
-    <string name="validation_masque_client_path_expression">每个 {表达式} 都要闭合并包含变量名，且不能使用 + # . / 或 ; 运算符。</string>
+    <string name="validation_masque_client_path_expression">不支持的模板表达式 %1$s；请使用简单表达式，例如 {target}。</string>
     <string name="validation_masque_client_auth_header">用户名和密码会替换此 Authorization 请求头。</string>
     <string name="validation_masque_client_utls_quic">HTTP/3 无法使用 uTLS 指纹，因此会被忽略；要使用它，请选择 HTTP/2 或 HTTP/1.1。</string>
     <string name="validation_masque_client_dropped">未导入；Throne 在自己的网络栈上运行隧道，且不通告任何路由。</string>
+    <string name="validation_masque_client_alpn">未知的 ALPN，因此使用 HTTP/3 并回退到 HTTP/2。</string>
+    <string name="validation_masque_client_reality">MASQUE 不能在 REALITY 上运行，因此已忽略 REALITY 设置。</string>
     <string name="validation_http_version_tls">HTTP/3 需要 TLS。</string>
     <string name="validation_http2_version_tls">不回退的 HTTP/2 需要 TLS。</string>
     <string name="validation_http_version_path">只有 HTTP/1.1 会发送路径或 Host 请求头；请选择“自动”或 HTTP/1.1。</string>
+    <string name="validation_http_rotation_version">HTTP/1.1 不支持连接轮换；请清空此项或选择其他 HTTP 版本。</string>
     <string name="validation_wg_warp_no_key">这个链接没有 WARP 密钥：它所面向的应用会自行注册 WARP 设备。请改为创建一个 WireGuard 配置档，并使用“生成 WARP 配置”。</string>
     <string name="validation_wg_warp_endpoint">该链接让应用自行选择 WARP 端点；Throne 使用 %1$s:%2$s。如果无法连接，请在编辑器中使用“查找 WARP 端点”。</string>
     <string name="validation_wg_obfs_unknown">未知的混淆，已忽略；没有它，服务器可能不接受连接。</string>
@@ -3430,9 +3566,14 @@
     <string name="validation_uot_multiplex">开启“基于 TCP 的 UDP”时，sing-box 会忽略多路复用。</string>
     <string name="validation_snell_unsafe_raw">unsafe-raw 不加密流量；路径上的任何人都能读取或篡改它。</string>
     <string name="validation_snell_clash_mode">该模式仅被 Snell v6 使用；请将版本设为 6，或移除该模式。</string>
+    <string name="validation_http3_utls">uTLS 不用于 HTTP/3。</string>
+    <string name="validation_sudoku_padding_rate">必须是 0 到 1 之间的数字，例如 0.1。</string>
+    <string name="validation_sudoku_force_tls">启用 HTTP 伪装时，“全部经由 QUIC”即为 HTTP/3，需要 TLS。</string>
+    <string name="validation_sudoku_v1">仅支持 Sudoku v2；此配置用于 v1。</string>
+    <string name="validation_sudoku_mask_path">不支持 HTTP 伪装地址中的路径，因此已忽略。</string>
+    <string name="validation_sudoku_tls_ignored">TLS 仅与 HTTP 伪装一起使用，因此被忽略。</string>
     <string name="validation_ssh_link_private_key">该私钥既不是 PEM 块，也不是 PEM 块的 base64，因此已被忽略。</string>
     <string name="outbound_network">流量</string>
-    <string name="validation_reality_pqv_singbox">sing-box 无法验证 REALITY ML-DSA-65 钥匙，而且忽略它会削弱服务器检查。Throne 只在 sing-box 上运行 %1$s。</string>
     <string name="validation_trusttunnel_tls_profile">未知的 TLS 配置文件。</string>
     <string name="validation_trusttunnel_tls_profile_openssl">Throne 没有 OpenSSL 指纹，因此使用默认指纹。</string>
     <string name="validation_trusttunnel_subscription_only">这个链接只包含订阅地址；请将该地址添加为订阅，或向你的提供商索取完整链接。</string>
@@ -3461,6 +3602,45 @@
     <string name="validation_xray_xdns_domain_key_unknown">Xray 无法识别这个 xdns 域名设置，因此会忽略它。</string>
     <string name="validation_xray_xdns_alphabet">必须是 32 个互不相同的字母或数字，并与服务器上的一致；省略则使用默认值。</string>
     <string name="validation_xray_clash_ech_config">请在此处添加服务器的 base64 ECH 配置：Xray 无法像 mihomo 那样查询它。</string>
+    <string name="validation_xray_client_cert">Xray 无法发送客户端证书，因此需要它的服务器会拒绝连接。</string>
     <string name="validation_xray_xhttp_mux">大多数 Xray 服务器会拒绝通过 XHTTP 上的多路复用发送的 TCP；XHTTP 自己管理连接池。</string>
     <string name="xray_allow_insecure_sum">跳过证书检查；固定的证书或名称仍然生效。</string>
+    <string name="root_settings">Root</string>
+    <string name="root_hide_interface">隐藏接口</string>
+    <string name="root_interface_name">接口名称</string>
+    <string name="root_port_lock">隐藏本地端口</string>
+    <string name="root_dns_all_apps">所有应用的 DNS</string>
+    <string name="root_other_users">其他用户的应用</string>
+    <string name="root_tether">网络共享设备</string>
+    <string name="root_hotspot_only">仅热点</string>
+    <string name="root_tether_offload">停用网络共享硬件加速</string>
+    <string name="root_tether_offload_summary">热点重启后生效</string>
+    <string name="root_status_granted">已授予 Root 权限</string>
+    <string name="root_no_access">没有 Root 权限</string>
+    <string name="root_service_died">Root 服务已停止</string>
+    <string name="root_vpn_active">另一个 VPN 正在运行</string>
+    <string name="root_vpn_redirect">在 VPN 模式下使用</string>
+    <string name="root_tproxy">无接口 (TPROXY)</string>
+    <string name="root_hide_vpn_service">隐藏 VPN 服务</string>
+    <string name="root_battery_exemptions">电池优化豁免</string>
+    <string name="root_battery_exempt">已豁免</string>
+    <string name="root_battery_optimized">已优化</string>
+    <string name="root_battery_restricted">后台受限</string>
+    <string name="root_battery_standby">待机分组：%1$s</string>
+    <!-- Root: start errors -->
+    <string name="root_tproxy_unavailable">此内核不支持 TPROXY</string>
+    <!-- LAN address of the mixed inbound -->
+    <string name="stats_mixed">混合：%s</string>
+    <string name="lan_network_hotspot">热点</string>
+    <string name="lan_network_usb">USB</string>
+    <string name="lan_network_bluetooth">蓝牙</string>
+    <string name="autosel_status_rule_blocked">“%1$s”没有可用的配置，因此使用它的路由规则会阻止其流量</string>
+    <string name="autosel_status_idle">“%1$s”处于空闲状态 — 下一个连接到来时恢复检查</string>
+    <string name="autosel_status_searching">“%1$s”正在 %2$d 个配置中寻找可用的配置</string>
+    <string name="autosel_status_rule_on">“%1$s”在使用「%2$s」（可用 %3$d 个）</string>
+    <plurals name="autosel_status_rules">
+        <item quantity="other">路由规则正在使用 %1$d 个自动选择，其中 %2$d 个有可用的配置</item>
+    </plurals>
+    <string name="autosel_stats_for_rules">%1$s（路由规则）</string>
+    <string name="autosel_footer_rule_pool">只有路由规则使用此自动选择，因此它一次只跟踪 %1$d 个配置，全部失败时换到下一批。</string>
 </resources>

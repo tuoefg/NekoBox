@@ -4,6 +4,7 @@ import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.outbound.BuildContext
 import io.nekohasekai.sagernet.outbound.BuildResult
 import io.nekohasekai.sagernet.outbound.Outbound
+import io.nekohasekai.sagernet.outbound.QtStrings
 import io.nekohasekai.sagernet.outbound.SecurityInfo
 import io.nekohasekai.sagernet.outbound.json.JsonArray
 import io.nekohasekai.sagernet.outbound.json.JsonObject
@@ -30,6 +31,9 @@ class AutoSelector : Outbound("autoselector") {
 
     /** Comma-separated ISO codes matched against the members' test_country, empty = all. */
     @JvmField var countryFilter: String = ""
+
+    /** Service ids every member's stored service check must find available or partial, empty = any. */
+    @JvmField var serviceFilter: MutableList<String> = ArrayList()
 
     /** How many of the ranked pool enter the config. */
     @JvmField var buildLimit: Int = DEFAULT_BUILD_LIMIT
@@ -83,7 +87,7 @@ class AutoSelector : Outbound("autoselector") {
     @JvmField var lastBuilt: MutableList<Long> = ArrayList()
     @JvmField var lastBuiltAt: Long = 0
 
-    /** Newest-first usage log of [HistoryEntry] objects. */
+    /** The desktop's log of the builds, kept as it came; no app reads it. */
     @JvmField var history: JsonArray = JsonArray()
 
     /** One priority tier: [gid] -1 = any tracked group, [nameFilter] a case-insensitive regex, "" = any name. */
@@ -156,6 +160,7 @@ class AutoSelector : Outbound("autoselector") {
         }
         if (obj.contains("name_filter")) nameFilter = obj.string("name_filter")
         if (obj.contains("country_filter")) countryFilter = obj.string("country_filter")
+        if (obj.contains("service_filter")) serviceFilter = obj.array("service_filter").strings()
         if (obj.contains("build_limit")) buildLimit = intOr(obj["build_limit"], DEFAULT_BUILD_LIMIT)
         if (obj.contains("test_url")) testURL = obj.string("test_url")
         if (obj.contains("connectivity_url")) connectivityURL = obj.string("connectivity_url")
@@ -193,6 +198,7 @@ class AutoSelector : Outbound("autoselector") {
         obj["gids"] = idArray(gids)
         obj["name_filter"] = nameFilter
         obj["country_filter"] = countryFilter
+        obj["service_filter"] = JsonValues.stringArray(serviceFilter)
         obj["build_limit"] = buildLimit
         obj["test_url"] = testURL
         obj["connectivity_url"] = connectivityURL
@@ -225,6 +231,7 @@ class AutoSelector : Outbound("autoselector") {
     fun normalize() {
         val seen = HashSet<Long>()
         gids = gids.filterTo(ArrayList()) { it >= 0 && seen.add(it) }
+        serviceFilter = serviceFilter.map { QtStrings.trimmed(it) }.filter { it.isNotEmpty() }.distinct().toMutableList()
         if (buildLimit < 1) buildLimit = 1
         if (buildLimit > MAX_BUILD_LIMIT) buildLimit = MAX_BUILD_LIMIT
         if (intervalSec < 10) intervalSec = 10
@@ -235,70 +242,6 @@ class AutoSelector : Outbound("autoselector") {
         if (balanceMode != "connection") balanceMode = "rotate"
         if (strategy != STRATEGY_PRIORITY) strategy = STRATEGY_LATENCY
         if (tiers.any { it.gid < -1 }) tiers = tiers.mapTo(ArrayList()) { if (it.gid < -1) it.copy(gid = -1) else it }
-    }
-
-    /** autoselector.h:213-220. */
-    class HistoryEntry(
-        @JvmField var id: Long = -1,
-        @JvmField var firstUsed: Long = 0,
-        @JvmField var lastUsed: Long = 0,
-        @JvmField var builds: Int = 0,
-        @JvmField var failures: Int = 0,
-        @JvmField var name: String = "",
-    )
-
-    /** autoselector.h:224-240: entries without a valid id are dropped. */
-    fun historyEntries(): List<HistoryEntry> {
-        val entries = ArrayList<HistoryEntry>(history.size)
-        for (value in history) {
-            val obj = value as? JsonObject ?: JsonObject()
-            val entry = HistoryEntry(
-                id = longOr(obj["id"], -1),
-                firstUsed = obj.double("first").toLong(),
-                lastUsed = obj.double("last").toLong(),
-                builds = obj.int("builds"),
-                failures = obj.int("fails"),
-                name = obj.string("name"),
-            )
-            if (entry.id >= 0) entries.add(entry)
-        }
-        return entries
-    }
-
-    /** autoselector.h:243-281: newest first, so the LRU trim at the tail drops the least recently used. */
-    fun recordHistory(ids: List<Long>, names: Map<Long, String>, now: Long) {
-        val byId = HashMap<Long, HistoryEntry>()
-        val order = ArrayList<Long>()
-        for (entry in historyEntries()) {
-            byId[entry.id] = entry
-            order.add(entry.id)
-        }
-        for (id in ids) {
-            val existing = byId[id]
-            val entry = existing ?: HistoryEntry(id = id, firstUsed = now)
-            if (existing != null) order.remove(id)
-            entry.lastUsed = now
-            entry.builds++
-            names[id]?.let { entry.name = it }
-            byId[id] = entry
-            order.add(0, id)
-        }
-        while (order.size > MAX_HISTORY_ENTRIES) byId.remove(order.removeAt(order.size - 1))
-        val out = JsonArray()
-        for (id in order) {
-            val entry = byId[id] ?: HistoryEntry()
-            out.add(
-                jsonObjectOf(
-                    "id" to entry.id,
-                    "first" to entry.firstUsed,
-                    "last" to entry.lastUsed,
-                    "builds" to entry.builds,
-                    "fails" to entry.failures,
-                    "name" to entry.name,
-                ),
-            )
-        }
-        history = out
     }
 
     /** A tracked group's name for [displayAddress]; null when the group does not exist. */
@@ -325,7 +268,10 @@ class AutoSelector : Outbound("autoselector") {
         const val SITE_MEMORY_MINS = 60
         const val BALANCE_INTERVAL_SEC = 30
         const val CLOSE_MARGIN = 5
-        const val MAX_HISTORY_ENTRIES = 2000
+
+        /** For a routing rule the core holds every member and keeps up with this many, moving on to the next ones when all fail. */
+        const val RULE_POOL_SIZE = 50
+        const val RULE_IDLE_MINS = 10
         const val STRATEGY_LATENCY = "latency"
         const val STRATEGY_PRIORITY = "priority"
 

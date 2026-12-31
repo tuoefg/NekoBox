@@ -5,6 +5,7 @@ import io.nekohasekai.sagernet.database.ProxyGroup
 import io.nekohasekai.sagernet.database.RouteManager
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.SettingsMapper
+import io.nekohasekai.sagernet.database.StoredProfiles
 import io.nekohasekai.sagernet.outbound.Outbound
 import io.nekohasekai.sagernet.outbound.config.ChainStepBuild
 import io.nekohasekai.sagernet.outbound.config.ConfigGenerator
@@ -14,7 +15,6 @@ import io.nekohasekai.sagernet.outbound.config.PortLease
 import io.nekohasekai.sagernet.outbound.config.ProfileGroup
 import io.nekohasekai.sagernet.outbound.config.ProfileProvider
 import io.nekohasekai.sagernet.outbound.config.RoutingInput
-import io.nekohasekai.sagernet.outbound.config.TestCandidate
 import io.nekohasekai.sagernet.route.RouteDns
 import io.nekohasekai.sagernet.route.RouteProfile
 import io.nekohasekai.sagernet.scan.EndpointSources
@@ -27,41 +27,34 @@ import io.nekohasekai.sagernet.scan.EndpointSources
  */
 object CoreConfigs {
 
-    /**
-     * Stored profiles by id, each row read and parsed once per generation, with their groups. A profile whose endpoint
-     * source supplies an address is handed out as a clone dialing it (generateEndpointApply).
-     */
-    private class DatabaseProfiles : ProfileProvider {
-        private val rows = HashMap<Long, ProxyEntity?>()
-        private val groups = HashMap<Long, ProfileGroup?>()
+    /** [stored] for one build: a profile whose endpoint source supplies an address is a clone dialing it (generateEndpointApply). */
+    internal class DialedProfiles(private val stored: StoredProfiles) : ProfileProvider {
         private val applied = HashMap<Long, Outbound?>()
-
-        private fun row(id: Long): ProxyEntity? = rows.getOrPut(id) { SagerDatabase.proxyDao.getById(id) }
 
         override fun get(id: Long): Outbound? {
             if (id in applied) return applied[id]
-            return row(id)?.let { EndpointSources.apply(it) }.also { applied[id] = it }
+            return stored.row(id)?.let { EndpointSources.apply(it) }.also { applied[id] = it }
         }
 
-        override fun groupOf(id: Long): ProfileGroup? {
-            val groupId = row(id)?.groupId ?: return null
-            return groups.getOrPut(groupId) { CoreConfigs.group(groupId) }
-        }
+        override fun groupOf(id: Long): ProfileGroup? = stored.groupOf(id)
+
+        override fun handshakeVia(id: Long): Long = stored.handshakeVia(id)
     }
 
     /** [dns]: the routing profile's own DNS, null for the global one; [settings] must be mapped with the same. */
-    fun generator(
+    private fun generator(
         routing: RoutingInput = RoutingInput.DEFAULT,
-        settings: GeneratorSettings = SettingsMapper.generatorSettings(),
-        dns: RouteDns? = null,
-    ): ConfigGenerator = ConfigGenerator(DatabaseProfiles(), settings, SettingsMapper.buildContext(dns), routing)
+        settings: GeneratorSettings,
+        dns: RouteDns?,
+        stored: StoredProfiles = StoredProfiles(),
+    ): ConfigGenerator = ConfigGenerator(DialedProfiles(stored), settings, SettingsMapper.buildContext(dns), routing)
 
     /**
      * The main config of [profile]; throws with the generator's message when it cannot be built. [deferRuleSets]
      * is GeneratorSettings.deferRuleSets, for a start the user let go without its rule-sets. A config that will run
      * leases its bridge ports to [ports] (ConfigGenerator.build). [route] is the routing profile of the profile's group
      * (RouteIdFor, generate.cpp:2834), and the DNS is that very profile's. [bundledRuleSets] names the unpacked
-     * bundled sets a config that will run may start from.
+     * bundled sets a config that will run may start from. [ruleTest] is RoutingInput.ruleTest.
      */
     fun buildMain(
         profile: ProxyEntity,
@@ -69,16 +62,18 @@ object CoreConfigs {
         ports: PortLease? = null,
         route: RouteProfile = RouteManager.routeFor(profile.groupId),
         bundledRuleSets: Set<String> = emptySet(),
+        ruleTest: Boolean = false,
     ): GeneratedConfig {
-        val (landing, front, groupName) = groupProxies(profile.groupId)
-        val routing = SettingsMapper.routingInput(route)
+        val routing = SettingsMapper.routingInput(route, ruleTest)
         val dns = routing.profile?.activeDns()
         val settings = SettingsMapper.generatorSettings(dns)
             .copy(deferRuleSets = deferRuleSets, bundledRuleSets = bundledRuleSets)
+        val stored = StoredProfiles()
         val generated = EndpointSources.scope {
-            generator(routing, settings, dns).build(profile.id, landing, front, ports, groupName, profile.groupId)
+            generator(routing, settings, dns, stored).build(profile.id, ports)
         }
         if (!generated.ok) error(generated.error ?: "config generation failed")
+        for (selector in generated.allSelectors) selector.memberKeys = stored.pathKeys(selector.memberIds)
         return generated
     }
 
@@ -87,15 +82,9 @@ object CoreConfigs {
      * the current routing profile (BuildTestConfig sets ctx.dns); tests mix groups, so it stays the global one.
      */
     fun buildTest(profileIds: List<Long>, ports: PortLease? = null): GeneratedConfig {
-        val groups = HashMap<Long, Triple<Long, Long, String>>()
-        val candidates = profileIds.map { id ->
-            val groupId = SagerDatabase.proxyDao.getById(id)?.groupId ?: -1L
-            val (landing, front, groupName) = groups.getOrPut(groupId) { groupProxies(groupId) }
-            TestCandidate(id, landing, front, groupName)
-        }
         val dns = RouteManager.customDns(RouteManager.resolveRouteId(-1L))
         return EndpointSources.scope {
-            generator(settings = SettingsMapper.generatorSettings(dns), dns = dns).buildTest(candidates, ports)
+            generator(settings = SettingsMapper.generatorSettings(dns), dns = dns).buildTest(profileIds, ports)
         }
     }
 
@@ -104,27 +93,20 @@ object CoreConfigs {
      * front / landing proxy, with the DNS of [buildTest]; in :bg the core checks every hop as IsValid does.
      */
     fun buildChainStepTest(hops: List<Long>, groupId: Long, ports: PortLease? = null): ChainStepBuild {
-        val (landing, front, _) = groupProxies(groupId)
         val dns = RouteManager.customDns(RouteManager.resolveRouteId(-1L))
         val routing = RoutingInput(
             RoutingInput.DEFAULT.profile, RoutingInput.DEFAULT.catalog, memberCheck = SettingsMapper.memberCheck(),
         )
         return EndpointSources.scope {
-            generator(routing, SettingsMapper.generatorSettings(dns), dns).buildChainStepTest(hops, landing, front, ports)
+            generator(routing, SettingsMapper.generatorSettings(dns), dns).buildChainStepTest(hops, group(groupId), ports)
         }
     }
 
-    /** (landing_proxy_id, front_proxy_id, name) of a group, -1 when unset (any id <= 0 is "none"). */
-    private fun groupProxies(groupId: Long): Triple<Long, Long, String> {
-        val group = group(groupId) ?: return Triple(-1L, -1L, "")
-        return Triple(group.landingProxyId, group.frontProxyId, group.name)
-    }
-
     /** The landing / front proxy (-1 when unset) and name of a group, null when it does not exist. */
-    private fun group(groupId: Long): ProfileGroup? {
+    fun group(groupId: Long): ProfileGroup? {
         val group: ProxyGroup = (if (groupId > 0) SagerDatabase.groupDao.getById(groupId) else null) ?: return null
         val landing = group.landingProxyId.takeIf { it > 0 } ?: -1L
         val front = group.frontProxyId.takeIf { it > 0 } ?: -1L
-        return ProfileGroup(landing, front, group.displayName())
+        return ProfileGroup(groupId, landing, front, group.displayName())
     }
 }

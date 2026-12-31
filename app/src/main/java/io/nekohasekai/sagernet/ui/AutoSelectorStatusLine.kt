@@ -1,12 +1,11 @@
 package io.nekohasekai.sagernet.ui
 
 import androidx.preference.PreferenceDataStore
-import io.nekohasekai.sagernet.Key
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.bg.autoselector.AutoSelectorClient
 import io.nekohasekai.sagernet.bg.autoselector.AutoSelectorProfiles
 import io.nekohasekai.sagernet.database.DataStore
-import io.nekohasekai.sagernet.database.ProfileManager
+import io.nekohasekai.sagernet.database.SettingsRegistry
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,8 +17,8 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 
 /**
- * The profiles screen's status line (the Data view summary, mainwindow_view.cpp:89-97): what the running auto-selector
- * does, or "stopped" while the selected profile runs a selector (itself or a chain's selector hop) and nothing runs.
+ * The profiles screen's status line (the Data view summary, mainwindow_view.cpp:89-97): what the running auto-selectors
+ * do, or "stopped" while the selected profile runs a selector (itself or a chain's selector hop) and nothing runs.
  * A tap opens [AutoSelectorStatusActivity].
  */
 object AutoSelectorStatusLine {
@@ -33,14 +32,14 @@ object AutoSelectorStatusLine {
         val selection = MutableStateFlow(DataStore.selectedProxy)
         val listener = object : OnPreferenceDataStoreChangeListener {
             override fun onPreferenceDataStoreChanged(store: PreferenceDataStore, key: String) {
-                if (key == Key.PROFILE_ID) selection.value = DataStore.selectedProxy
+                if (key == SettingsRegistry.PROFILE_ID.key) selection.value = DataStore.selectedProxy
             }
         }
         DataStore.configurationStore.registerChangeListener(listener)
         try {
             val selectedSelector = selection.mapLatest { id ->
                 withContext(Dispatchers.IO) {
-                    runCatching { AutoSelectorProfiles.runningSelectorOf(ProfileManager.getProfile(id))?.id }.getOrNull()
+                    runCatching { AutoSelectorProfiles.runningSelectorOf(id) }.getOrNull()
                 }
             }
             val ticks = flow {
@@ -49,11 +48,11 @@ object AutoSelectorStatusLine {
                     delay(TICK_MS)
                 }
             }
-            combine(AutoSelectorClient.status, selectedSelector, ticks) { status, selectorId, _ ->
+            combine(AutoSelectorClient.report, selectedSelector, ticks) { report, selectorId, _ ->
                 val context = fragment.context ?: return@combine null
-                val text = AutoSelectorTexts.summary(context, status)
+                val text = AutoSelectorTexts.summary(context, report)
                 when {
-                    text != null -> text to status.selectorId
+                    text != null -> text to report.selectors.first().selectorId
                     selectorId != null && !DataStore.serviceState.started ->
                         context.getString(R.string.autosel_status_stopped) to selectorId
 
